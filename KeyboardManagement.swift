@@ -58,8 +58,13 @@ protocol KeyboardDevice: AnyObject {
     var registryID: String { get }
     var name: String { get }
     var identity: KeyboardIdentity { get }
+    // The number key events carry for the keyboard they came from.
+    var serviceID: UInt64? { get }
     func readMappings() throws -> [Mapping]
     func writeMappings(_ mappings: [Mapping]) throws
+}
+extension KeyboardDevice {
+    var serviceID: UInt64? { UInt64(registryID) }
 }
 
 enum KeyboardError: Error, LocalizedError {
@@ -80,11 +85,13 @@ final class HIDKeyboardDevice: KeyboardDevice {
     private let client: IOHIDEventSystemClient
     private let service: IOHIDServiceClient
     let registryID: String
+    let serviceID: UInt64?
     let name: String
     let identity: KeyboardIdentity
     init(client: IOHIDEventSystemClient, service: IOHIDServiceClient) {
         self.client = client; self.service = service
         registryID = String(describing: IOHIDServiceClientGetRegistryID(service))
+        serviceID = (IOHIDServiceClientGetRegistryID(service) as? NSNumber)?.uint64Value
         var properties: [String: String] = [:]
         for key in ["Product", "VendorID", "ProductID", "Transport", "SerialNumber", "PhysicalDeviceUniqueID", "LocationID", "Built-In"] {
             if let value = IOHIDServiceClientCopyProperty(service, key as CFString) {
@@ -176,6 +183,8 @@ final class KeyboardManager {
     let invalidate: () -> Void
     private(set) var known: [String: SavedKeyboard]
     private(set) var connected: Set<String> = []
+    // Connected keyboards by the number their key events carry.
+    private var senders: [UInt64: String] = [:]
     private(set) var failures: [String: KeyboardFailure] = [:]
     private(set) var result = KeyboardReconcileResult()
     var defaultEnabled: Bool {
@@ -224,6 +233,16 @@ final class KeyboardManager {
             }
             defaults.set(bootSession, forKey: "keyboardRecordsBoot")
         }
+        // Before keyboards could hold combinations, Default's applied to every keyboard. A keyboard with keys of its own
+        // from then keeps them, once.
+        if !defaults.bool(forKey: "keyboardCombos") {
+            let combos = decodeSources(defaults.string(forKey: "source")).filter(spaceCombos.contains)
+            if !combos.isEmpty, known.values.contains(where: { $0.sources != nil }) {
+                for (key, keyboard) in known { if let own = keyboard.sources { known[key]?.sources = selectable(own + combos, from: hangulKeys) } }
+                saveKnown()
+            }
+            defaults.set(true, forKey: "keyboardCombos")
+        }
     }
     private func saveKnown() { defaults.set(try! JSONEncoder().encode(known), forKey: "knownKeyboards") }
     func setMode(_ mode: KeyboardMode, for key: String) {
@@ -232,23 +251,33 @@ final class KeyboardManager {
     }
     func setSources(_ sources: [UInt64]?, for key: String) {
         guard known[key] != nil else { return }
-        known[key]?.sources = sources.flatMap { selectable($0) }; saveKnown()
+        known[key]?.sources = sources.flatMap { selectable($0, from: hangulKeys) }; saveKnown()
     }
     // Only single keys are mapped per keyboard; Space combinations never reach HID.
     func sources(for device: KeyboardDevice, default fallback: [UInt64]) -> [UInt64] { sources(device.identity.key, default: fallback) }
     func isSelected(_ device: KeyboardDevice) -> Bool { isSelected(device.identity.key) }
-    // A keyboard not seen yet (nil) starts on Default.
-    private func sources(_ key: String?, default fallback: [UInt64]) -> [UInt64] {
-        key.flatMap { known[$0]?.sources }.flatMap { selectable($0) } ?? selectable(fallback) ?? []
+    // A keyboard's own keys, or Default's. A keyboard not seen yet (nil) starts on Default.
+    private func chosen(_ key: String?, default fallback: [UInt64]) -> [UInt64] {
+        key.flatMap { known[$0]?.sources }.flatMap { selectable($0, from: hangulKeys) } ?? fallback
     }
+    private func sources(_ key: String?, default fallback: [UInt64]) -> [UInt64] { selectable(chosen(key, default: fallback)) ?? [] }
     private func isSelected(_ key: String?) -> Bool { (key.flatMap { known[$0] }?.mode ?? .default).applies(defaultEnabled: defaultEnabled) }
-    // Whether some keyboard maps `source`, counting keyboards not connected yet.
+    // Whether some keyboard uses `source`, counting keyboards not connected yet.
     func maps(_ source: UInt64, default fallback: [UInt64]) -> Bool {
-        ([nil] + known.keys.map(Optional.some)).contains { isSelected($0) && sources($0, default: fallback).contains(source) }
+        ([nil] + known.keys.map(Optional.some)).contains { isSelected($0) && chosen($0, default: fallback).contains(source) }
     }
+    // The Space combinations for a key event from `sender`: the keyboard's own or Default's, none on a keyboard left out.
+    // Keys that name no connected keyboard, as posted ones and another Mac's, follow Default.
+    func combos(sender: UInt64?, default fallback: [UInt64]) -> [UInt64] {
+        guard let key = sender.flatMap({ senders[$0] }) else { return fallback.filter(spaceCombos.contains) }
+        return isSelected(key) ? chosen(key, default: fallback).filter(spaceCombos.contains) : []
+    }
+    // Whether `sender` is a connected keyboard that is left out.
+    func leftOut(sender: UInt64?) -> Bool { sender.flatMap { senders[$0] }.map { !isSelected($0) } ?? false }
     func snapshot() throws -> [KeyboardDevice] {
         let devices = try discover()
         connected = Set(devices.map { $0.identity.key })
+        senders = Dictionary(devices.compactMap { device in device.serviceID.map { ($0, device.identity.key) } }, uniquingKeysWith: { first, _ in first })
         var updated = known
         for device in devices {
             let key = device.identity.key

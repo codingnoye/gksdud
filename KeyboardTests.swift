@@ -418,8 +418,39 @@ func runKeyboardTests() {
     precondition(comboOnly.mappings == [mapping(capsLock, f19)], "Space combinations are never mapped in HID")
     precondition(manager.reconcile(sources: [spaceCombos[1]], target: f19, active: true).applied == 0
         && comboOnly.mappings.isEmpty && manager.records[comboOnly.registryID] == nil, "With only combinations, keyboards get their own keys back")
+    let both = [capsLock, spaceCombos[1]]
+    precondition(manager.combos(sender: 11, default: both) == [spaceCombos[1]] && manager.combos(sender: nil, default: both) == [spaceCombos[1]]
+        && manager.combos(sender: 99, default: both) == [spaceCombos[1]], "A keyboard on Default, and keys that name no keyboard, use Default's combinations")
     manager.setSources([spaceCombos[0], option], for: comboOnly.identity.key)
-    precondition(manager.known[comboOnly.identity.key]?.sources == [option], "A keyboard's own keys cannot hold combinations")
+    precondition(manager.known[comboOnly.identity.key]?.sources == [option, spaceCombos[0]], "A keyboard's own keys hold combinations too")
+    precondition(manager.reconcile(sources: both, target: f19, active: true).applied == 1 && comboOnly.mappings == [mapping(option, f19)]
+        && manager.combos(sender: 11, default: both) == [spaceCombos[0]] && manager.combos(sender: nil, default: both) == [spaceCombos[1]]
+        && manager.maps(spaceCombos[0], default: both) && manager.maps(spaceCombos[1], default: both),
+        "Its combination applies to its own keys only; a keyboard not seen yet still follows Default")
+    manager.setSources([spaceCombos[3]], for: comboOnly.identity.key)
+    precondition(manager.reconcile(sources: both, target: f19, active: true).applied == 0 && comboOnly.mappings.isEmpty
+        && manager.combos(sender: 11, default: both) == [spaceCombos[3]],
+        "A keyboard with only a combination of its own maps nothing, not Default's keys")
+    manager.setMode(.off, for: comboOnly.identity.key)
+    precondition(manager.combos(sender: 11, default: both).isEmpty && !manager.maps(spaceCombos[3], default: both), "A keyboard left out has no combination")
+    manager.setMode(.default, for: comboOnly.identity.key); manager.setSources(nil, for: comboOnly.identity.key)
+    manager.defaultEnabled = false
+    precondition(manager.combos(sender: 11, default: both).isEmpty && manager.leftOut(sender: 11) && !manager.leftOut(sender: nil) && !manager.leftOut(sender: 99)
+        && manager.combos(sender: 99, default: both) == [spaceCombos[1]], "With Default off, a keyboard on Default is left out; keys that name no keyboard are not")
+    manager.defaultEnabled = true
+    let olderSuite = "io.gksdud.keyboard-combo-tests.\(UUID().uuidString)"
+    let olderDefaults = UserDefaults(suiteName: olderSuite)!
+    defer { olderDefaults.removePersistentDomain(forName: olderSuite) }
+    let older = ["own": SavedKeyboard(key: "own", name: "Own", detail: "", mode: .default, sources: [capsLock]),
+                 "following": SavedKeyboard(key: "following", name: "Following", detail: "", mode: .default)]
+    olderDefaults.set(try! JSONEncoder().encode(older), forKey: "knownKeyboards")
+    olderDefaults.set(encodeSources([command, spaceCombos[0]]), forKey: "source")
+    var upgraded = KeyboardManager(defaults: olderDefaults, discover: { [] }, bootSession: nil)
+    precondition(upgraded.known["own"]?.sources == [capsLock, spaceCombos[0]] && upgraded.known["following"]?.sources == nil,
+        "A keyboard with its own keys from an older version keeps Default's combinations")
+    upgraded.setSources([capsLock], for: "own")
+    upgraded = KeyboardManager(defaults: olderDefaults, discover: { [] }, bootSession: nil)
+    precondition(upgraded.known["own"]?.sources == [capsLock], "Only once: a combination removed later stays removed")
     let savedSuite = "io.gksdud.saved-keys-tests.\(UUID().uuidString)"
     let savedDefaults = UserDefaults(suiteName: savedSuite)!
     defer { savedDefaults.removePersistentDomain(forName: savedSuite) }

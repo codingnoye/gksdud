@@ -106,6 +106,7 @@ gksdud unpair mini        # 페어링 해제
 | `keys` | `<키>,...` | 한영 키 |
 | `target` | `F13` ~ `F19` | 고급 설정 → 내부 전환 키 |
 | `keyboard-default` | `on`, `off` | 고급 설정 → 기본값 |
+| `shift-space-guard` | `on`, `off` | 고급 설정 → Shift + Space 보정 |
 | `menubar` | `on`, `off` | 메뉴바에 표시 |
 | `replace-input-menu` | `on`, `off` | Mac 입력기 아이콘 대체 |
 | `icon-case` | `on`, `off` | 대소문자를 영문 아이콘에 반영 |
@@ -133,7 +134,7 @@ gksdud unpair mini        # 페어링 해제
 | `source.<입력 소스>.key` | `<키>`, `none` | 입력 소스 설정 → 전용 전환 키 |
 | `source.<입력 소스>.internal-key` | `auto`, `F13` ~ `F20` | 입력 소스 설정 → 내부 키 |
 
-- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`. 키보드별 한영 키는 앞의 네 개(단일키)만 가능합니다.
+- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`.
 - `<키보드>`: `gksdud keyboards`에 나오는 ID 앞부분(4자 이상), 이름, 이름 일부. `*`는 모든 키보드입니다. 이름이 같은 키보드는 함께 바뀝니다. 이름에 공백이 있으면 전체를 따옴표로 감싸 주세요: `"keyboard.Magic Keyboard.mode=off"`
 - `<입력 소스>`: `gksdud sources`의 ID, 이름, ID 끝부분이나 일부. `ko`·`en`은 최근에 쓴 한국어·영어 입력 소스입니다. 같은 언어의 입력 소스가 여럿이면 ID로 지정하세요.
 - `<앱>`: 번들 ID(`tv.parsec.www`) 또는 앱 경로(`/Applications/Parsec.app`). 목록에 있는 앱은 이름으로도 지정합니다.

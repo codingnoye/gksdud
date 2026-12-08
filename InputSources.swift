@@ -345,9 +345,9 @@ extension AppDelegate {
         return !engine.keyboards.result.blockedTargets.contains(target.usage)
     }
     // Sources' keys that are Space combinations. A Korean/English combination wins over them.
-    var sourceCombos: [UInt64: String] {
+    var sourceCombos: [UInt64: String] { sourceCombos(besides: engine.chosenCombos) }
+    func sourceCombos(besides chosen: [UInt64]) -> [UInt64: String] {
         guard addedSourcesActive else { return [:] }
-        let chosen = engine.chosenCombos
         var combos: [UInt64: String] = [:]
         for (id, key) in engine.usedSourceKeys where spaceCombos.contains(key) && !chosen.contains(key) { combos[key] = id }
         return combos

@@ -11,8 +11,8 @@ enum CLI {
     enum Kind: Equatable {
         case bool
         case choice([String])
-        // Korean/English keys, comma-separated; `single` leaves out the Space combinations, as a keyboard maps only those.
-        case keys(single: Bool)
+        // Korean/English keys, comma-separated; a keyboard's can also be `default`.
+        case keys(keyboard: Bool)
         case key
         case sources
         // Apps by bundle ID, or by the path of an app to add.
@@ -24,7 +24,6 @@ enum CLI {
 
     // In the order the app offers them.
     static let keyNames = ["right-command", "right-option", "caps-lock", "right-control", "ctrl-space", "cmd-space", "opt-space", "shift-space"]
-    static let singleKeyNames = Array(keyNames.prefix(4))
     static let iconNames = ["dud", "a", "ko-en", "character"]
     static let targetNames = (13...20).map { "F\($0)" }, switchTargetNames = Array(targetNames.dropLast())
     static let specialNames = ["off", "english", "block"]
@@ -34,7 +33,8 @@ enum CLI {
         Setting(name: "active", kind: .bool, title: "활성화"),
         Setting(name: "paused", kind: .bool, title: "일시정지 (앱을 다시 실행하면 풀림)"),
         Setting(name: "login", kind: .bool, title: "로그인 시 시작"),
-        Setting(name: "keys", kind: .keys(single: false), title: "한영 키"),
+        Setting(name: "keys", kind: .keys(keyboard: false), title: "한영 키"),
+        Setting(name: "shift-space-guard", kind: .bool, title: "Shift + Space 보정 (고급 설정)"),
         Setting(name: "target", kind: .choice(switchTargetNames), title: "내부 전환 키 (고급 설정)"),
         Setting(name: "keyboard-default", kind: .bool, title: "키보드 기본값 (고급 설정)"),
         Setting(name: "menubar", kind: .bool, title: "메뉴바에 표시"),
@@ -62,7 +62,7 @@ enum CLI {
     // keyboard.<keyboard>.mode and keyboard.<keyboard>.keys.
     static let keyboardSettings: [Setting] = [
         Setting(name: "mode", kind: .choice(["on", "default", "off"]), title: "키보드별 적용"),
-        Setting(name: "keys", kind: .keys(single: true), title: "키보드별 한영 키 (default면 기본 한영 키를 따름)"),
+        Setting(name: "keys", kind: .keys(keyboard: true), title: "키보드별 한영 키 (default면 기본 한영 키를 따름)"),
     ]
     // source.<input source>.enabled and source.<input source>.key.
     static let sourceSettings: [Setting] = [
@@ -208,10 +208,10 @@ enum CLI {
             // F19 is also 19.
             guard let match = options.first(where: { $0.lowercased() == lower || $0 == "F\(text)" }) else { throw invalid }
             return .text(match)
-        case .keys(let single):
-            if single && lower == "default" && operation == .set { return .none }
+        case .keys(let keyboard):
+            if keyboard && lower == "default" && operation == .set { return .none }
             let names = list.map { $0.lowercased() }
-            guard !names.isEmpty, names.allSatisfy((single ? singleKeyNames : keyNames).contains) else { throw invalid }
+            guard !names.isEmpty, names.allSatisfy(keyNames.contains) else { throw invalid }
             return .list(names)
         case .key:
             if lower == "none" { return .none }
@@ -227,7 +227,7 @@ enum CLI {
         switch kind {
         case .bool: return "on|off"
         case .choice(let options): return options.joined(separator: "|")
-        case .keys(let single): return single ? "<키>,...|default" : "<키>,..."
+        case .keys(let keyboard): return keyboard ? "<키>,...|default" : "<키>,..."
         case .key: return "<키>|none"
         case .sources: return "<입력 소스>,..."
         case .apps: return "<앱>,..."
@@ -297,7 +297,6 @@ enum CLI {
         let nameWidth = rows.map { width($0.0) }.max()!, valueWidth = rows.map { width($0.1) }.max()!
         return (rows.map { "\(pad($0.0, nameWidth))  \(pad($0.1, valueWidth))  \($0.2)" } + ["",
             "<키>: \(keyNames.joined(separator: ", "))",
-            "      키보드별 한영 키는 앞의 네 개(단일키)만 가능",
             "<키보드>: gksdud keyboards의 ID 앞부분, 이름, 이름 일부. 모든 키보드는 * (셸에서는 'keyboard.*.mode=on'처럼 따옴표로)",
             "<입력 소스>: gksdud sources의 ID, 이름, ID 끝부분이나 일부. ko·en은 최근에 쓴 한국어·영어",
             "<앱>: 번들 ID (tv.parsec.www) 또는 앱 경로 (/Applications/Parsec.app)",
@@ -316,6 +315,6 @@ enum CLI {
         }
         return ["settings": settings.map { describe($0, $0.name) } + keyboardSettings.map { describe($0, "keyboard.<키보드>.\($0.name)") }
                     + sourceSettings.map { describe($0, "source.<입력 소스>.\($0.name)") },
-                "keys": keyNames, "keyboard_keys": singleKeyNames]
+                "keys": keyNames, "keyboard_keys": keyNames]
     }
 }

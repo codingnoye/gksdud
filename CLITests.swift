@@ -8,7 +8,7 @@ func runCommandTests() {
     func change(_ name: String, _ keyboard: String? = nil, _ operation: CLI.Operation = .set, value: CLI.Value) -> CLI.Change {
         CLI.Change(address: CLI.Address(name: name, keyboard: keyboard), operation: operation, value: value)
     }
-    precondition(CLI.keyNames.count == hangulKeys.count && CLI.singleKeyNames.count == sources.count && CLI.targetNames == targets.map(\.name)
+    precondition(CLI.keyNames.count == hangulKeys.count && CLI.targetNames == targets.map(\.name)
         && CLI.switchTargetNames == switchTargets.map(\.name),
         "Every key and F-key has a name")
     precondition(parse([])?.command == .help(nil) && parse(["set", "--help"])?.command == .help(nil) && parse(["help", "settings"])?.command == .help("settings"))
@@ -33,7 +33,7 @@ func runCommandTests() {
     precondition(parse(["pause", "--no-alert"])?.options.alert == false && parse(["pause"])?.options.alert == true)
     precondition(parse(["pause"])?.command == .set([change("paused", value: .bool(true))]) && parse(["toggle", "escape"])?.command == .toggle([CLI.Address(name: "escape", keyboard: nil)]))
     for wrong in [["set"], ["set", "nope=on"], ["set", "active"], ["set", "active=maybe"], ["set", "active+=on"], ["toggle", "keys"], ["set", "keys="],
-                  ["set", "keyboard.x.keys=ctrl-space"], ["set", "keyboard..mode=on"], ["get", "keyboard."], ["status", "x"], ["frobnicate"], ["--nope"],
+                  ["set", "keyboard.x.keys=space"], ["set", "keyboard..mode=on"], ["get", "keyboard."], ["status", "x"], ["frobnicate"], ["--nope"],
                   ["set", "source.x.key=caps"], ["set", "source..enabled=on"], ["set", "source.x.key+=caps-lock"]] {
         precondition(parse(wrong) == nil, "A usage error: \(wrong)")
     }
@@ -70,6 +70,8 @@ func runCommandTests() {
         && delegate.backquoteSwitch.state == .on && run("toggle", "backquote").exit == CLI.Exit.ok && !engine.swapBackquote)
     precondition(run("get", "app-sources").text == "off" && run("set", "app-sources=on").exit == CLI.Exit.ok && delegate.appSourceRules.enabled
         && delegate.appSourcesSettings.enable.state == .on && run("toggle", "app-sources").exit == CLI.Exit.ok && !delegate.appSourceRules.enabled)
+    precondition(run("get", "shift-space-guard").text == "on" && run("set", "shift-space-guard=off").exit == CLI.Exit.ok && !engine.shiftSpaceGuard
+        && run("toggle", "shift-space-guard").exit == CLI.Exit.ok && engine.shiftSpaceGuard, "The Shift + Space guard is on until turned off")
     precondition(run("get", "universal-control").text == "off" && run("set", "universal-control=on").exit == CLI.Exit.ok && engine.universalControlCompat
         && delegate.universalControlSwitch.state == .on && run("toggle", "universal-control").exit == CLI.Exit.ok && !engine.universalControlCompat)
     precondition(run("get", "remote-command").text == "off" && run("set", "remote-command=on").exit == CLI.Exit.ok && engine.remoteCommand
@@ -172,6 +174,8 @@ func runCommandTests() {
     precondition(reply.exit == CLI.Exit.ok && engine.keyboards.known[one.identity.key]?.mode == .off && engine.keyboards.known[two.identity.key]?.mode == .default)
     precondition(run("set", "keyboard.\(two.identity.key.prefix(6)).keys=right-option").exit == CLI.Exit.ok
         && engine.keyboards.known[two.identity.key]?.sources == [sources[1]], "By ID prefix")
+    precondition(run("set", "keyboard.Two.keys+=shift-space").exit == CLI.Exit.ok && engine.keyboards.known[two.identity.key]?.sources == [sources[1], spaceCombos[3]]
+        && run("set", "keyboard.Two.keys-=shift-space").exit == CLI.Exit.ok, "A keyboard's keys take combinations")
     precondition(run("get", "keyboard.*.mode").text.components(separatedBy: "\n").count == 2 && run("get", "keyboard.Two.keys").text == "right-option")
     precondition(run("set", "keyboard.Keyboard.mode=on").exit == CLI.Exit.usage, "A part of two names is ambiguous")
     precondition(run("set", "keyboard.*.keys=default", "keyboard.*.mode=default").exit == CLI.Exit.ok

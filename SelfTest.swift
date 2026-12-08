@@ -186,6 +186,9 @@ func runSelfTest() {
     precondition(shiftSpace() && shiftSpace(), "Space first under Shift switches, again for each Space")
     space.note(type: .keyDown, code: Int64(kVK_ANSI_A), flags: .maskShift)
     precondition(!shiftSpace() && !shiftSpace(), "A Space after capitals typed under the same Shift is typed")
+    let unguarded = space.handle(down: true, repeatKey: false, flags: .maskShift, chosen: shiftOnly, guarded: false)
+    precondition(unguarded.consume && unguarded.switchNow && spaceKey(false, .maskShift, chosen: shiftOnly).consume && !shiftSpace(),
+        "With the guard off that Space switches; the guard decides each press")
     space.note(type: .flagsChanged, code: Int64(kVK_Shift), flags: [])
     space.note(type: .flagsChanged, code: Int64(kVK_Shift), flags: .maskShift)
     precondition(shiftSpace(), "A new Shift switches again")

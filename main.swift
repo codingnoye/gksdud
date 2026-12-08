@@ -146,7 +146,17 @@ final class Engine {
     }
     // Keyboards map only the single keys, so a keyboard's Default follows just these.
     var mappedSources: [UInt64] { selectable(defaultSources) ?? [] }
-    var chosenCombos: [UInt64] { active && !paused ? defaultSources.filter(spaceCombos.contains) : [] }
+    var chosenCombos: [UInt64] { combos(sender: nil) }
+    // The combinations for a key from the keyboard `sender` names, which can have keys of its own.
+    func combos(sender: UInt64?) -> [UInt64] { active && !paused ? keyboards.combos(sender: sender, default: defaultSources) : [] }
+    // Whether a Korean/English key, Default's or a keyboard's own, is `key`.
+    func switches(_ key: UInt64) -> Bool { defaultSources.contains(key) || keyboards.maps(key, default: defaultSources) }
+    // On, a Space after other keys typed under the same Shift is typed. Off, Shift + Space always switches.
+    var shiftSpaceGuard: Bool {
+        get { defaults.object(forKey: "shiftSpaceGuard") == nil || defaults.bool(forKey: "shiftSpaceGuard") }
+        set { defaults.set(newValue, forKey: "shiftSpaceGuard") }
+    }
+    var usesShiftSpace: Bool { switches(spaceCombos[3]) || usedSourceKeys.values.contains(spaceCombos[3]) }
     var active: Bool { defaults.object(forKey: "active") == nil || defaults.bool(forKey: "active") }
     // Off for a while from the command line, such as while another app is in front: keyboards keep their own keys and the
     // tap stops, but the shortcut and the input menu stay, so it turns back on at once. Not saved; turning activation on ends it.
@@ -588,11 +598,12 @@ struct SpaceComboGate {
         if !flags.contains(.maskShift) { typedWithShift = false }
         else if type == .keyDown && code != Int64(kVK_Space) { typedWithShift = true }
     }
-    mutating func handle(down: Bool, repeatKey: Bool, flags: CGEventFlags, chosen: [UInt64]) -> (consume: Bool, switchNow: Bool) {
+    // `guarded` off, Shift + Space switches whatever was typed under that Shift.
+    mutating func handle(down: Bool, repeatKey: Bool, flags: CGEventFlags, chosen: [UInt64], guarded: Bool = true) -> (consume: Bool, switchNow: Bool) {
         if repeatKey { return (down && held, false) }
         if !down { defer { held = false }; return (held, false) }
         // A fresh press, even after a release missed while the tap was disabled.
-        held = (spaceCombo(flags: flags).map(chosen.contains) ?? false) && !(typedWithShift && flags.contains(.maskShift))
+        held = (spaceCombo(flags: flags).map(chosen.contains) ?? false) && !(guarded && typedWithShift && flags.contains(.maskShift))
         return (held, held)
     }
 }
@@ -1157,9 +1168,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // True when the Space belongs to a chosen combination and must reach neither apps nor system shortcuts.
     func handleSpaceCombo(_ event: CGEvent) -> Bool {
         guard event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Space) else { return false }
-        let own = sourceCombos
-        let decision = spaceGate.handle(down: event.type == .keyDown,
-            repeatKey: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, flags: event.flags, chosen: engine.chosenCombos + own.keys)
+        // The keyboard the Space came from has its own keys.
+        let sender = RemoteKeyboards.senderField.map { UInt64(bitPattern: event.getIntegerValueField($0)) }
+        // A keyboard left out keeps the sources' combinations too, as it does their single keys.
+        let chosen = engine.combos(sender: sender == 0 ? nil : sender)
+        let own = engine.keyboards.leftOut(sender: sender) ? [:] : sourceCombos(besides: chosen)
+        let decision = spaceGate.handle(down: event.type == .keyDown, repeatKey: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            flags: event.flags, chosen: chosen + own.keys, guarded: engine.shiftSpaceGuard)
         if decision.switchNow, let id = spaceCombo(flags: event.flags).flatMap({ own[$0] }) {
             guard switchToKeySource(id, key: event) else { spaceGate.held = false; return false }
         } else if decision.switchNow {
@@ -1882,7 +1897,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let result = engine.keyboards.result
         status.stringValue = result.pending > 0 ? "키보드 설정을 다시 적용하고 있습니다."
             : !stickyError.isEmpty ? stickyError
-            : !engine.chosenCombos.isEmpty && !AXIsProcessTrusted() ? "조합 키를 쓰려면 접근성 권한을 허용하세요."
+            : engine.active && !engine.paused && spaceCombos.contains(where: engine.switches) && !AXIsProcessTrusted() ? "조합 키를 쓰려면 접근성 권한을 허용하세요."
             : engine.active && result.selected == 0 && !engine.mappedSources.isEmpty ? "적용할 키보드 연결 대기 중"
             : window.isVisible && login.state == .on && SMAppService.mainApp.status == .requiresApproval ? "시스템 설정 → 로그인 항목에서 \(BuildKind.appName)를 허용하세요." : ""
     }
