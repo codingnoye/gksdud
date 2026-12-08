@@ -44,11 +44,14 @@ struct RemoteApps {
 // of its own, which has nothing to do with Parsec.
 struct RemoteSenders {
     static let names: Set<String> = ["parsecd"]
-    var path: (pid_t) -> String? = { pid in
+    var path: (pid_t) -> String?
+    private var known: [pid_t: Bool] = [:]
+    // Written out: with a private property, older compilers keep the memberwise one private.
+    init(path: @escaping (pid_t) -> String? = RemoteSenders.executable) { self.path = path }
+    static func executable(_ pid: pid_t) -> String? {
         var path = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
     }
-    private var known: [pid_t: Bool] = [:]
     static func sends(_ path: String) -> Bool { !path.hasPrefix("/System/") && names.contains((path as NSString).lastPathComponent) }
     mutating func contains(_ pid: pid_t) -> Bool {
         if let found = known[pid] { return found }
