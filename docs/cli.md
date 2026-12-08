@@ -107,6 +107,7 @@ gksdud source             # 현재 입력 소스 ID
 | `app-sources` | `on`, `off` | 앱 포커스 시 입력 소스 전환 → 활성화 |
 | `escape` | `on`, `off` | ESC 누를 시 영소문자로 변경 |
 | `universal-control` | `on`, `off` | 유니버설 컨트롤 호환 모드 |
+| `telegram-enter` | `on`, `off` | `[실험실]` 텔레그램 Enter 전송 보정 |
 | `update-channel` | `stable`, `prerelease`, `canary` | gksdud 탭 → 업데이트 채널 |
 | `keyboard.<키보드>.mode` | `on`, `default`, `off` | 고급 설정 → 키보드별 적용 |
 | `keyboard.<키보드>.keys` | `<키>,...`, `default` | 고급 설정 → 키보드별 한영 키 |

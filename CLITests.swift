@@ -72,6 +72,8 @@ func runCommandTests() {
         && delegate.appSourcesSettings.enable.state == .on && run("toggle", "app-sources").exit == CLI.Exit.ok && !delegate.appSourceRules.enabled)
     precondition(run("get", "universal-control").text == "off" && run("set", "universal-control=on").exit == CLI.Exit.ok && engine.universalControlCompat
         && delegate.universalControlSwitch.state == .on && run("toggle", "universal-control").exit == CLI.Exit.ok && !engine.universalControlCompat)
+    precondition(run("get", "telegram-enter").text == "off" && run("set", "telegram-enter=on").exit == CLI.Exit.ok && engine.telegramEnterFix
+        && delegate.telegramEnterSwitch.state == .on && run("toggle", "telegram-enter").exit == CLI.Exit.ok && !engine.telegramEnterFix)
     precondition(run("get", "icon-case").text == "off" && run("set", "icon-case=on").exit == CLI.Exit.ok && delegate.showsIconCase
         && delegate.iconCaseSwitch.state == .on && run("toggle", "icon-case").exit == CLI.Exit.ok && !delegate.showsIconCase)
     precondition(run("set", "menubar=off").exit == CLI.Exit.ok && run("set", "icon-case=on").exit == CLI.Exit.failed

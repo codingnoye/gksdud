@@ -129,6 +129,7 @@ extension AppDelegate {
         case "escape": return .bool(engine.escapeToEnglish)
         case "backquote": return .bool(engine.swapBackquote)
         case "universal-control": return .bool(engine.universalControlCompat)
+        case "telegram-enter": return .bool(engine.telegramEnterFix)
         case "added-sources": return .bool(engine.addedSourcesEnabled)
         case "app-sources": return .bool(appSourceRules.enabled)
         case "cycle": return .list(cycleOrder)
@@ -279,6 +280,7 @@ extension AppDelegate {
         case "escape": return flip(escapeSwitch) { toggleFeature(escapeSwitch) }
         case "backquote": return flip(backquoteSwitch) { toggleFeature(backquoteSwitch) }
         case "universal-control": return flip(universalControlSwitch) { toggleFeature(universalControlSwitch) }
+        case "telegram-enter": return flip(telegramEnterSwitch) { toggleFeature(telegramEnterSwitch) }
         case "icon":
             guard iconPicker.isEnabled, let index = text.flatMap({ CLI.iconNames.firstIndex(of: $0) }) else { return accessibilityHint }
             iconPicker.selectItem(at: index); changeIconStyle()

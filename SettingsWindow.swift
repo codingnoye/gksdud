@@ -191,6 +191,9 @@ extension AppDelegate {
         universalControlSwitch.target = self; universalControlSwitch.action = #selector(toggleFeature(_:))
         extras.addArrangedSubview(universalControlSwitch)
         hint("유니버설 컨트롤로 사용시 전환이 잘 안된다면, 원격 기기에서 켜 주세요.", in: extras)
+        telegramEnterSwitch.target = self; telegramEnterSwitch.action = #selector(toggleFeature(_:))
+        extras.addArrangedSubview(telegramEnterSwitch)
+        hint("텔레그램에서 한글 조합 중 Enter를 누르면 전송되지 않고 줄이 바뀌는 문제를 방지합니다. 텔레그램에만 적용됩니다.", in: extras)
         separator(in: extras)
         // Installing needs no Accessibility, so this section never dims.
         heading("CLI", in: extras, dims: false)
