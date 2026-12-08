@@ -73,7 +73,8 @@ enum Tool {
         guard argument.hasPrefix("remote-apps"), let equals = argument.firstIndex(of: "=") else { return argument }
         let here = FileManager.default.currentDirectoryPath
         let items = argument[argument.index(after: equals)...].split(separator: ",", omittingEmptySubsequences: false).map { item -> String in
-            let item = String(item)
+            // The app takes the spaces around an item off, so a path after ", " is still one from the root.
+            let item = item.trimmingCharacters(in: .whitespaces)
             return item.contains("/") && !item.hasPrefix("/") && !item.hasPrefix("~") ? (here as NSString).appendingPathComponent(item) : item
         }
         return String(argument[...equals]) + items.joined(separator: ",")

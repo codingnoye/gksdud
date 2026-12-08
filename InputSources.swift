@@ -414,7 +414,8 @@ extension AppDelegate {
               let pulse = nativeSwitchPulse(keyCode: engine.target.keyCode, marker: nativePulseMarker) else { return false }
         let enabled = activeSources()
         guard enabled.contains(where: { $0.id == id }) else { return false }
-        guard let target = keySourceTarget(id, current: current, returns: engine.sourceKeyReturns, enabled: enabled, history: sourceHistory) else { appSourceFocus.cancel(); return true }
+        // Typing on another machine, from the source both are in, as the Korean/English key does.
+        guard let target = keySourceTarget(id, current: syncBase ?? current, returns: engine.sourceKeyReturns, enabled: enabled, history: sourceHistory) else { appSourceFocus.cancel(); return true }
         rememberCapsBeforeSwitch(key)
         syncAnnounce(target)
         _ = switchSource(to: target, from: current, pulse: pulse)

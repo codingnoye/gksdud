@@ -168,7 +168,11 @@ struct SyncLedger {
         case .remote:
             // Only between the machines of a remote session.
             guard message.session else { return .ignore }
-            guard inSession else { held = (state, now); return .hold }
+            // One that comes late does not take the place of a newer one waiting. The same one said again waits on.
+            guard inSession else {
+                if let held, held.state.newer(than: state) { return .ignore }
+                held = (state, now); return .hold
+            }
             newest = state; held = nil
             return .adopt
         }
@@ -179,12 +183,6 @@ struct SyncLedger {
     func told(_ peer: String) -> SyncState? {
         guard let newest, newest.origin == peer || newest.origin == device else { return nil }
         return newest
-    }
-    // A switch heard while this machine took none applies when it takes them again, unless a newer one came since.
-    mutating func catchUp(_ state: SyncState) -> Bool {
-        guard newest.map(state.newer(than:)) ?? true else { return false }
-        newest = state; held = nil
-        return true
     }
     // The first remote input comes after the source the controlling machine sent on its way in, any time later.
     mutating func sessionBegan(now: TimeInterval) -> SyncState? {
@@ -481,7 +479,7 @@ final class Sync {
     // On the lock screen and for a moment after, where the system selects sources of its own.
     private var away = false, backAt: TimeInterval?
     // The newest switch heard while this machine took none, as on the lock screen or paused.
-    private var missed: SyncState?
+    private var missed: SyncMessage?
     // When a switch last came from another machine.
     private(set) var heardAt = -TimeInterval.infinity
     private var helloMs: UInt64 = 0
@@ -652,7 +650,7 @@ final class Sync {
     func update() {
         guard owner.engine.syncMode != .off else {
             link.close(); failed = false; devices.removeAll(); resolved.removeAll(); helloMs = 0; startedAt = nil
-            joining.removeAll(); telling.removeAll(); observed = nil; led.removeAll(); away = false; backAt = nil; missed = nil
+            joining.removeAll(); telling.removeAll(); observed = nil; shared = nil; led.removeAll(); away = false; backAt = nil; missed = nil
             // The device list may stay open, and looks again when sync comes back on.
             found.removeAll(); asking.removeAll(); unanswered = nil; listedAt = -.infinity; probedAt = -.infinity
             // One accepted and not heard yet may have the key.
@@ -667,9 +665,11 @@ final class Sync {
         else if away, let back = backAt { if time - back >= 1 { away = false; backAt = nil; observed = current()?.id } }
         else if away { backAt = time }
         if observed == nil { observed = current()?.id }
-        if let state = missed, owner.syncUsable, !away {
+        // Heard as it would have been: during remote sessions it applies to a machine typed on, and waits on one that is
+        // not yet, as a host unlocked from the machine that types on it.
+        if let message = missed, let state = message.state, owner.syncUsable, !away {
             missed = nil
-            if owner.engine.syncMode == .always, ledger.catchUp(state) { adopt(state, fresh: false) }
+            if ledger.receive(message, mode: owner.engine.syncMode, inSession: owner.syncInSession, now: time) == .adopt { adopt(state, fresh: false) }
         }
         for host in resolved.keys where !hosts.contains(host) { resolved[host] = nil }
         for host in hosts where !resolving.contains(host) && (resolved[host].map { time - $0.at > 60 } ?? true) { resolve(host) }
@@ -755,11 +755,11 @@ final class Sync {
             send(.message(message, key: places[0].key), to: places.map(\.address))
         }
     }
-    // A machine typing on another keeps saying where it is, for one that notices the typing late. One that is not heard
-    // is asked to answer.
+    // A machine typing on another keeps saying where it is, for one that notices the typing late, and so does the one
+    // typed on, for a switch made there that was lost on its way. One that is not heard is asked to answer.
     private func hello(to targets: [Target]) {
         let ledger = ledger
-        transmit(fresh: false, session: owner.syncPublishes && owner.remoteControlling, greeting: true, to: targets) { ledger.told($0) }
+        transmit(fresh: false, session: owner.syncPublishes && owner.syncInSession, greeting: true, to: targets) { ledger.told($0) }
     }
     // The machines asked from here are asked again until a person there accepts or the time is up.
     private func knock() {
@@ -850,7 +850,7 @@ final class Sync {
         let usable = owner.syncUsable
         let verdict = ledger.receive(message, mode: usable ? owner.engine.syncMode : .off, inSession: owner.syncInSession, now: time)
         if !usable, let state = message.state, state.origin == message.device, ledger.newest.map(state.newer(than:)) ?? true,
-           missed.map(state.newer(than:)) ?? true { missed = state }
+           missed?.state.map(state.newer(than:)) ?? true { missed = message }
         // One heard again after a while knows where the group is, and one that asks hears that it is heard.
         if !known || message.greet == true { hello(to: targets.filter { $0.address == from }) }
         if verdict == .adopt, let state = message.state { adopt(state, fresh: message.fresh) }
@@ -993,7 +993,7 @@ final class SyncSettings: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let hint = NSTextField(labelWithString: "Tailscale 내의 다른 장치에서도 이 창을 열어 페어링합니다.")
         hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor; hint.lineBreakMode = .byTruncatingTail
         remove.target = self; remove.action = #selector(removeDevice); remove.bezelStyle = .rounded; remove.setAccessibilityLabel("선택한 기기 삭제")
-        let done = NSButton(title: "완료", target: self, action: #selector(closeSheet)); done.bezelStyle = .rounded
+        let done = NSButton(title: "완료", target: self, action: #selector(closeSheet)); done.bezelStyle = .rounded; done.keyEquivalent = "\r"
         let content = window.contentView!
         for view in [title, notice, list, hint, remove, done] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
         NSLayoutConstraint.activate([
@@ -1207,13 +1207,18 @@ func runSyncTests() {
     let typed = a.publish(source: "en", language: "en", nowMs: 2100)
     precondition(host.receive(heard(typed, from: "A", session: true), mode: .remote, inSession: true, now: 0) == .adopt)
     precondition(idle.receive(heard(typed, from: "A", session: true), mode: .remote, inSession: false, now: 10) == .hold && idle.newest == nil, "A machine outside the session")
-    precondition(idle.sessionBegan(now: 45) == nil && idle.sessionBegan(now: 10.5) == nil, "Held only for a while")
+    precondition(idle.sessionBegan(now: 45) == nil, "Held only for a while")
     _ = idle.receive(heard(typed, from: "A", session: true), mode: .remote, inSession: false, now: 10)
     precondition(idle.receive(heard(typed, from: "A", fresh: false, session: true), mode: .remote, inSession: false, now: 35) == .hold
         && idle.sessionBegan(now: 45) == typed, "Said again, it waits on")
     var entering = SyncLedger(device: "N", nowMs: 1000)
     _ = entering.receive(heard(typed, from: "A", session: true), mode: .remote, inSession: false, now: 10)
     precondition(entering.sessionBegan(now: 11) == typed && entering.newest == typed && entering.sessionBegan(now: 11.1) == nil, "The switch sent on the way in applies with the first remote input")
+    // An older switch that comes late does not take the place of the newer one waiting.
+    var waiting = SyncLedger(device: "W", nowMs: 1000)
+    _ = waiting.receive(heard(typed, from: "A", session: true), mode: .remote, inSession: false, now: 10)
+    precondition(waiting.receive(heard(entered, from: "A", fresh: false, session: true), mode: .remote, inSession: false, now: 11) == .ignore
+        && waiting.sessionBegan(now: 12) == typed)
     var locked = SyncLedger(device: "K", nowMs: 1000)
     precondition(locked.receive(heard(typed, from: "A", session: true), mode: .off, inSession: true, now: 0) == .ignore && locked.newest == nil, "Not taken on the lock screen")
 
@@ -1485,8 +1490,39 @@ func runSyncTests() {
     precondition(client.sent.count == 1 && !client.sent[0].message.session, "No longer typing there")
     precondition(client.delegate.sync.store.peers.last?.hosts == ["192.0.2.4:4000", "192.0.2.5:4000"], "Where it says it is, and where it was heard from")
     client.sync.pairing = false
-    server.delegate.remoteControlled = false; server.change(korean)
+    // A switch made on the machine typed on that was lost on its way: what that machine says now and then brings the
+    // other up to date, as part of the session.
+    client.front = true; client.sent = []; server.sent = []
+    let before = server.source, there = before.id == korean.id ? abc : korean
+    server.change(there); precondition(server.sent.count == 1 && server.sent[0].message.session); server.sent = []
+    precondition(client.delegate.syncBase == before)
+    server.wall += 30_000; server.sync.update()
+    precondition(server.sent.contains { !$0.message.fresh && $0.message.session && $0.message.state?.source == there.id })
+    pass(server, to: client); precondition(client.delegate.syncBase == there, "Heard late")
+    client.front = false; client.sent = []
+    server.delegate.remoteControlled = false; server.change(before)
     precondition(server.sent.isEmpty, "The session over")
+    server.wall += 30_000; server.sync.update()
+    precondition(!server.sent.contains { $0.message.session }, "Nor said as part of one")
+    server.sent = []
+    // A host on its lock screen when the machine typing on it comes in: unlocked from there, it starts in that
+    // machine's source, as one that was not locked does.
+    let visitor = Machine("visitor", at: "192.0.2.51", sources: [korean, abc], mode: .remote), kept = Machine("kept", at: "192.0.2.52", sources: [korean, abc], mode: .remote)
+    connect(kept, to: visitor); visitor.sent = []; kept.sent = []
+    kept.engine.sessionAway = { true }; kept.sync.update()
+    visitor.source = abc; visitor.front = true; visitor.delegate.sync.controllingBegan(); pass(visitor, to: kept)
+    kept.delegate.remoteControlled = true; kept.delegate.syncSessionBegan()
+    precondition(kept.selected.isEmpty, "Not on the lock screen")
+    kept.engine.sessionAway = { false }; kept.sync.update(); kept.time += 1; kept.sync.update()
+    precondition(kept.selected == [abc.id] && kept.sync.shared == abc.id, "Back from it")
+    // Unlocked with nothing seen of the typing yet, it waits for that.
+    kept.delegate.remoteControlled = false; kept.engine.sessionAway = { true }; kept.sync.update()
+    visitor.delegate.syncAnnounce(korean); pass(visitor, to: kept)
+    kept.engine.sessionAway = { false }; kept.sync.update(); kept.time += 1; kept.sync.update()
+    precondition(kept.selected == [abc.id])
+    kept.delegate.remoteControlled = true; kept.delegate.syncSessionBegan()
+    precondition(kept.selected == [abc.id, korean.id])
+    visitor.front = false; kept.delegate.remoteControlled = false
     // A machine is asked only while this one's list is open, and let in only by a person.
     let door = Machine("door", at: "192.0.2.1", sources: [korean, abc], mode: .always), guest = Machine("guest", at: "192.0.2.2", sources: [korean, abc], mode: .always)
     door.sync.pairing = true
@@ -1642,6 +1678,15 @@ func runSyncTests() {
             && hand.delegate.syncBase == present, "The machine typed on follows")
         hand.sent = []
         precondition(hand.delegate.runCommand(["source", present.id]).exit == CLI.Exit.ok && hand.sent.isEmpty)
+        // A source's own key goes on from the source both are in as well: this Mac's own may have stayed in that source.
+        hand.defaults.set(true, forKey: "addedSources"); hand.defaults.set(false, forKey: "preserveCapsLock")
+        hand.delegate.syncAnnounce(other); hand.sent = []
+        if let key = CGEvent(keyboardEventSource: nil, virtualKey: 80, keyDown: true), hand.delegate.currentSource?.id == present.id {
+            precondition(hand.delegate.switchToKeySource(present.id, key: key) && hand.sent.last?.message.state?.source == present.id
+                && hand.delegate.syncBase == present, "Told, though this Mac is there already")
+            hand.sent = []
+            precondition(hand.delegate.switchToKeySource(present.id, key: key) && hand.sent.isEmpty, "Both there")
+        }
     }
 
     // With the device list open on both, a machine finds the other on the tailnet.
@@ -1706,6 +1751,7 @@ func runSyncTests() {
     calm.sync.observe(calm.source); precondition(calm.sync.ledger.newest == nil && calm.sent.isEmpty)
     connect(calm, to: keen)
     calm.defaults.set(SyncMode.off.rawValue, forKey: "sync"); calm.sync.update(); calm.source = abc
+    precondition(calm.sync.shared == nil)
     calm.defaults.set(SyncMode.always.rawValue, forKey: "sync"); calm.sync.observe(abc)
     calm.sync.resolvedForTests("192.0.2.22", [keen.address]); calm.sync.update(); calm.wall += 30_000; calm.sync.update()
     precondition(calm.sync.ledger.newest == nil && !calm.sent.contains { $0.message.fresh || $0.message.state != nil }, "Where it is, said to nobody")

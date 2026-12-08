@@ -104,7 +104,7 @@ extension AppDelegate {
         let now = ProcessInfo.processInfo.systemUptime
         // Under secure input the tap misses the keys, so Command+V looks the same as Command alone. Scrolls and drags never
         // come to the tap. A machine that says where the switch goes has it applied already.
-        guard engine.active, !IsSecureEventInputEnabled(), !remotePointerMoved(now - start), syncHeardAt < start - 0.3,
+        guard engine.active, !engine.sessionAway(), !IsSecureEventInputEnabled(), !remotePointerMoved(now - start), syncHeardAt < start - 0.3,
               let pulse = nativeSwitchPulse(keyCode: engine.target.keyCode, marker: nativePulseMarker) else { return }
         cancelLongPress()
         rememberCapsBeforeSwitch()
