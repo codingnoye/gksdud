@@ -32,20 +32,20 @@ extension AppDelegate {
         full(inputRow, in: root)
         testInput.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48).isActive = true
         let host = NSView(); full(host, in: root)
-        for _ in 0..<5 {
+        for _ in 0..<6 {
             let panel = column(); host.addSubview(panel)
             NSLayoutConstraint.activate([panel.leadingAnchor.constraint(equalTo: host.leadingAnchor), panel.trailingAnchor.constraint(equalTo: host.trailingAnchor), panel.bottomAnchor.constraint(lessThanOrEqualTo: host.bottomAnchor),
-                tabPanels.count == 4 ? panel.centerYAnchor.constraint(equalTo: host.centerYAnchor) : panel.topAnchor.constraint(equalTo: host.topAnchor)])
+                tabPanels.count == 5 ? panel.centerYAnchor.constraint(equalTo: host.centerYAnchor) : panel.topAnchor.constraint(equalTo: host.topAnchor)])
             tabPanels.append(panel)
         }
         let tabs = NSStackView(); tabs.distribution = .fillEqually; tabs.spacing = 8
         tabs.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(tabs)
-        for (index, title) in ["일반", "대소문자", "특수문자", "추가기능", BuildKind.current.displayName].enumerated() {
+        for (index, title) in ["일반", "대소문자", "특수문자", "추가기능", "원격", BuildKind.current.displayName].enumerated() {
             let button = NSButton(title: title, target: self, action: #selector(changeTab(_:)))
             button.tag = index; button.setButtonType(.toggle); button.bezelStyle = .regularSquare
             button.isBordered = false; button.imagePosition = .imageAbove; button.imageScaling = .scaleProportionallyDown
             button.font = .systemFont(ofSize: 10)
-            button.image = index == 0 ? sourceMenuIcon(korean: true) : tabGlyph(["", "Aa", "⌥", "+", "?"][index])
+            button.image = index == 0 ? sourceMenuIcon(korean: true) : tabGlyph(["", "Aa", "⌥", "+", "⇄", "?"][index])
             button.setAccessibilityLabel(title + " 탭")
             tabs.addArrangedSubview(button); tabButtons.append(button)
         }
@@ -188,9 +188,6 @@ extension AppDelegate {
         heading("기타", in: extras)
         escapeSwitch.target = self; escapeSwitch.action = #selector(toggleFeature(_:))
         extras.addArrangedSubview(escapeSwitch)
-        universalControlSwitch.target = self; universalControlSwitch.action = #selector(toggleFeature(_:))
-        extras.addArrangedSubview(universalControlSwitch)
-        hint("유니버설 컨트롤로 사용시 전환이 잘 안된다면, 원격 기기에서 켜 주세요.", in: extras)
         separator(in: extras)
         // Installing needs no Accessibility, so this section never dims.
         heading("CLI", in: extras, dims: false)
@@ -200,7 +197,19 @@ extension AppDelegate {
         extras.addArrangedSubview(cliRow)
         hint("터미널, Hammerspoon 등에서 gksdud 명령으로 설정을 바꿀 수 있어요.", in: extras, indent: 0, dims: false)
         refreshCLIButton()
-        let about = tabPanels[4]; about.alignment = .centerX; about.spacing = 18
+        let remote = tabPanels[4]
+        heading("Tailscale로 동기화", in: remote)
+        syncSettings.install(in: remote)
+        hint("한영 전환 시 Tailscale 내의 다른 기기들도 전환합니다.", in: remote, indent: 0)
+        separator(in: remote)
+        heading("원격 데스크톱", in: remote)
+        remoteCommandSwitch.target = self; remoteCommandSwitch.action = #selector(toggleFeature(_:))
+        remote.addArrangedSubview(remoteCommandSwitch)
+        hint("Parsec으로 원격 접속 중 ⌘로 전환합니다.(구조적으로 좌우 구분이 없습니다.) 원격 기기에서 켜 주세요.", in: remote)
+        universalControlSwitch.target = self; universalControlSwitch.action = #selector(toggleFeature(_:))
+        remote.addArrangedSubview(universalControlSwitch)
+        hint("유니버설 컨트롤로 사용시 전환이 잘 안된다면, 원격 기기에서 켜 주세요.", in: remote)
+        let about = tabPanels[5]; about.alignment = .centerX; about.spacing = 18
         let appIcon = NSImageView(image: NSApp.applicationIconImage)
         appIcon.widthAnchor.constraint(equalToConstant: 72).isActive = true
         appIcon.heightAnchor.constraint(equalToConstant: 72).isActive = true
