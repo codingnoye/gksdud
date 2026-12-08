@@ -125,6 +125,7 @@ extension AppDelegate {
         case "keys": return .list(keyNames(engine.defaultSources))
         case "target": return .text(engine.target.name)
         case "keyboard-default": return .bool(engine.keyboards.defaultEnabled)
+        case "shift-space-guard": return .bool(engine.shiftSpaceGuard)
         case "long-press": return .bool(engine.longPressCapsLock)
         case "preserve-case": return .bool(engine.preserveCapsLock)
         case "korean-caps-lock": return .bool(engine.koreanCapsLock)
@@ -233,10 +234,10 @@ extension AppDelegate {
     func commandTarget(_ item: CommandItem, current: CLI.Value) throws -> CLI.Value {
         guard case .list(let given) = item.value else { return item.value }
         var base: [String] = []
-        if case .list(let list) = current { base = list } else if item.keyboard != nil { base = keyNames(engine.mappedSources) }
+        if case .list(let list) = current { base = list } else if item.keyboard != nil { base = keyNames(engine.defaultSources) }
         var list = item.operation == .add ? base + given : item.operation == .remove ? base.filter { !given.contains($0) } : given
-        if case .keys(let single) = item.setting.kind {
-            list = (single ? CLI.singleKeyNames : CLI.keyNames).filter(list.contains)
+        if case .keys = item.setting.kind {
+            list = CLI.keyNames.filter(list.contains)
             // A keyboard with no key of its own follows the default keys, as in the keyboard sheet.
             if list.isEmpty { if item.keyboard != nil { return .none }; throw CLI.UsageError("한영 키를 하나 이상 골라주세요.") }
         } else { list = unique(list) }
@@ -328,6 +329,9 @@ extension AppDelegate {
             // Turning Default on applies to every keyboard left on Default.
             changeKeyboards(Set(engine.keyboards.known.values.filter { $0.mode == .default }.map(\.key)),
                             change: { engine.keyboards.defaultEnabled = on }, undo: { engine.keyboards.defaultEnabled = saved })
+        case "shift-space-guard":
+            guard advancedButton.isEnabled else { return accessibilityHint }
+            engine.shiftSpaceGuard = on; keyboardSettings?.refresh()
         case "special-chars":
             let mode = text.flatMap { CLI.specialNames.firstIndex(of: $0) } ?? 0
             guard let button = specialButtons.first(where: { $0.tag == (mode == 0 ? specialMode.rawValue : mode) }), button.isEnabled else { return accessibilityHint }
@@ -542,9 +546,9 @@ extension AppDelegate {
         let rows = list.map { keyboard in
             ("\(keyboard.key.prefix(8))  \(keyboard.name)", "\(manager.connected.contains(keyboard.key) ? "연결됨" : "연결 안 됨")  mode=\(keyboard.mode.rawValue) keys=\(keys(keyboard))")
         }
-        let header = "기본값: \(manager.defaultEnabled ? "on" : "off"), 기본 한영 키: \(keyNames(engine.mappedSources).joined(separator: ","))"
+        let header = "기본값: \(manager.defaultEnabled ? "on" : "off"), 기본 한영 키: \(keyNames(engine.defaultSources).joined(separator: ","))"
         return CommandReply(text: ([header] + (rows.isEmpty ? [] : [aligned(rows)])).joined(separator: "\n"), json: [
-            "ok": true, "default": manager.defaultEnabled, "default_keys": keyNames(engine.mappedSources),
+            "ok": true, "default": manager.defaultEnabled, "default_keys": keyNames(engine.defaultSources),
             "keyboards": list.map { keyboard -> [String: Any] in
                 ["id": keyboard.key, "name": keyboard.name, "detail": keyboard.detail, "connected": manager.connected.contains(keyboard.key),
                  "mode": keyboard.mode.rawValue, "keys": keyboard.sources.map { keyNames($0) as Any } ?? NSNull()]

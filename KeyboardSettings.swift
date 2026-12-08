@@ -25,7 +25,6 @@ final class SourcePicker: NSPopUpButton, NSMenuDelegate {
     // Per-keyboard pickers start with a Default item that follows these keys.
     private var defaultKeys: [UInt64]?
 
-    // Per-keyboard pickers offer only the single keys; combinations are global.
     init(controlSize size: NSControl.ControlSize = .regular, options: [UInt64] = hangulKeys) {
         self.options = options
         super.init(frame: .zero, pullsDown: false)
@@ -151,6 +150,10 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
     private let defaultControl = NSSegmentedControl(labels: ["Off", "On"], trackingMode: .selectOne, target: nil, action: nil)
     private let defaultSourcePicker = SourcePicker(controlSize: .small)
     private let defaultHint = NSTextField(labelWithString: "")
+    // Shown only while some Korean/English key or a source's key is Shift + Space.
+    private let shiftGuard = NSButton(checkboxWithTitle: "Shift + Space 보정", target: nil, action: nil)
+    private let shiftGuardHint = NSTextField(labelWithString: "Shift+글자를 입력한 후 Shift를 떼지 않으면, Space를 한영 전환이 아닌 공백으로 인식합니다.")
+    private var shiftGuardShown: [NSLayoutConstraint] = [], shiftGuardHidden: [NSLayoutConstraint] = []
     private let table = NSTableView()
     private let emptyLabel = NSTextField(labelWithString: "키보드 없음")
     private let modes: [KeyboardMode] = [.off, .default, .on]
@@ -191,6 +194,10 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
         sourceTitle.font = .systemFont(ofSize: 13, weight: .medium)
         let sourceRow = NSStackView(views: [sourceTitle, NSView(), defaultSourcePicker])
         sourceRow.alignment = .centerY
+        shiftGuard.target = self; shiftGuard.action = #selector(shiftGuardChanged)
+        shiftGuard.controlSize = .small; shiftGuard.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        shiftGuardHint.font = .systemFont(ofSize: 11)
+        shiftGuardHint.textColor = .secondaryLabelColor
         targetPicker.controlSize = .small; targetPicker.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
         targetPicker.setAccessibilityLabel("내부 전환 키")
         let targetTitle = NSTextField(labelWithString: "내부 전환 키")
@@ -245,7 +252,7 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
         ])
         let done = NSButton(title: "완료", target: self, action: #selector(close))
         done.bezelStyle = .rounded; done.keyEquivalent = "\r"
-        for view in [title, defaultRow, sourceRow, targetRow, listTitle, list, done] {
+        for view in [title, defaultRow, sourceRow, shiftGuard, shiftGuardHint, targetRow, listTitle, list, done] {
             view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view)
         }
         NSLayoutConstraint.activate([
@@ -258,7 +265,11 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
             sourceRow.leadingAnchor.constraint(equalTo: defaultRow.leadingAnchor),
             sourceRow.trailingAnchor.constraint(equalTo: defaultRow.trailingAnchor),
             defaultSourcePicker.widthAnchor.constraint(equalTo: defaultControl.widthAnchor),
-            targetRow.topAnchor.constraint(equalTo: sourceRow.bottomAnchor, constant: 12),
+            shiftGuard.topAnchor.constraint(equalTo: sourceRow.bottomAnchor, constant: 8),
+            shiftGuard.leadingAnchor.constraint(equalTo: defaultRow.leadingAnchor),
+            shiftGuardHint.topAnchor.constraint(equalTo: shiftGuard.bottomAnchor, constant: 2),
+            shiftGuardHint.leadingAnchor.constraint(equalTo: shiftGuard.leadingAnchor, constant: 18),
+            shiftGuardHint.trailingAnchor.constraint(lessThanOrEqualTo: defaultRow.trailingAnchor),
             targetRow.leadingAnchor.constraint(equalTo: defaultRow.leadingAnchor),
             targetRow.trailingAnchor.constraint(equalTo: defaultRow.trailingAnchor),
             targetPicker.widthAnchor.constraint(equalTo: defaultControl.widthAnchor),
@@ -272,6 +283,8 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
             done.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
             done.widthAnchor.constraint(greaterThanOrEqualToConstant: 72)
         ])
+        shiftGuardShown = [targetRow.topAnchor.constraint(equalTo: shiftGuardHint.bottomAnchor, constant: 12)]
+        shiftGuardHidden = [targetRow.topAnchor.constraint(equalTo: sourceRow.bottomAnchor, constant: 12)]
         reload()
     }
     func show(on parent: NSWindow) {
@@ -286,10 +299,15 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
             ? "기본적으로 모든 키보드에 적용됩니다."
             : "On으로 설정한 키보드에만 적용됩니다."
         defaultSourcePicker.show(engine.defaultSources)
+        let guarding = engine.usesShiftSpace
+        shiftGuard.state = engine.shiftSpaceGuard ? .on : .off
+        shiftGuard.isHidden = !guarding; shiftGuardHint.isHidden = !guarding
+        NSLayoutConstraint.deactivate(guarding ? shiftGuardHidden : shiftGuardShown)
+        NSLayoutConstraint.activate(guarding ? shiftGuardShown : shiftGuardHidden)
         keyboards = manager.keyboards
         for keyboard in keyboards {
             controls[keyboard.key]?.selectedSegment = modes.firstIndex(of: keyboard.mode)!
-            sourcePickers[keyboard.key]?.show(keyboard.sources, default: engine.mappedSources)
+            sourcePickers[keyboard.key]?.show(keyboard.sources, default: engine.defaultSources)
         }
         let signature = keyboards.map { "\($0.key)|\($0.name)|\(manager.connected.contains($0.key))" }.joined(separator: "\n")
         emptyLabel.isHidden = !keyboards.isEmpty
@@ -324,9 +342,9 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
         control.sizeToFit()
         control.setFrameOrigin(NSPoint(x: cell.bounds.width - control.frame.width - 12, y: (cell.bounds.height - control.frame.height) / 2))
         control.autoresizingMask = [.minXMargin, .minYMargin, .maxYMargin]
-        let picker = SourcePicker(controlSize: .small, options: sources)
+        let picker = SourcePicker(controlSize: .small)
         sourcePickers[keyboard.key] = picker
-        picker.show(keyboard.sources, default: engine.mappedSources)
+        picker.show(keyboard.sources, default: engine.defaultSources)
         picker.onChange = { [weak self] keys in
             guard let self else { return }
             let saved = manager.known[keyboard.key]?.sources
@@ -362,5 +380,6 @@ final class KeyboardSettingsController: NSObject, NSTableViewDataSource, NSTable
         let mode = modes[sender.selectedSegment]
         update([key], change: { manager.setMode(mode, for: key) }, undo: { manager.setMode(saved, for: key) })
     }
+    @objc private func shiftGuardChanged() { engine.shiftSpaceGuard = shiftGuard.state == .on }
     @objc private func close() { window.sheetParent?.endSheet(window); window.orderOut(nil) }
 }
