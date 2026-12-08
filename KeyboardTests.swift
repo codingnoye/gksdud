@@ -773,7 +773,7 @@ func renderKeyboardUI(to directory: String) throws {
         && delegate.updateStatus.stringValue == "업데이트 확인 중…" && delegate.updateHeading.stringValue == "v8.9.5 → v9.0.0")
     delegate.updates = UpdateChecker(defaults: defaults, installedVersion: "9.0.0.1", channel: .stable)
     delegate.refreshUpdates()
-    precondition(delegate.tabButtons[5].accessibilityLabel() == "\(BuildKind.current.displayName) 탭" && delegate.updateButton.isHidden && updateEntry.isHidden && !delegate.updateArrow)
+    precondition(delegate.tabButtons[5].accessibilityLabel() == "\(BuildKind.appName) 탭" && delegate.updateButton.isHidden && updateEntry.isHidden && !delegate.updateArrow)
     defaults.set(false, forKey: "active")
     delegate.resetSelection()
     // Right Control goes last: the screenshots and later checks start from it.
