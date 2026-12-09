@@ -418,8 +418,39 @@ func runKeyboardTests() {
     precondition(comboOnly.mappings == [mapping(capsLock, f19)], "Space combinations are never mapped in HID")
     precondition(manager.reconcile(sources: [spaceCombos[1]], target: f19, active: true).applied == 0
         && comboOnly.mappings.isEmpty && manager.records[comboOnly.registryID] == nil, "With only combinations, keyboards get their own keys back")
+    let both = [capsLock, spaceCombos[1]]
+    precondition(manager.combos(sender: 11, default: both) == [spaceCombos[1]] && manager.combos(sender: nil, default: both) == [spaceCombos[1]]
+        && manager.combos(sender: 99, default: both) == [spaceCombos[1]], "A keyboard on Default, and keys that name no keyboard, use Default's combinations")
     manager.setSources([spaceCombos[0], option], for: comboOnly.identity.key)
-    precondition(manager.known[comboOnly.identity.key]?.sources == [option], "A keyboard's own keys cannot hold combinations")
+    precondition(manager.known[comboOnly.identity.key]?.sources == [option, spaceCombos[0]], "A keyboard's own keys hold combinations too")
+    precondition(manager.reconcile(sources: both, target: f19, active: true).applied == 1 && comboOnly.mappings == [mapping(option, f19)]
+        && manager.combos(sender: 11, default: both) == [spaceCombos[0]] && manager.combos(sender: nil, default: both) == [spaceCombos[1]]
+        && manager.maps(spaceCombos[0], default: both) && manager.maps(spaceCombos[1], default: both),
+        "Its combination applies to its own keys only; a keyboard not seen yet still follows Default")
+    manager.setSources([spaceCombos[3]], for: comboOnly.identity.key)
+    precondition(manager.reconcile(sources: both, target: f19, active: true).applied == 0 && comboOnly.mappings.isEmpty
+        && manager.combos(sender: 11, default: both) == [spaceCombos[3]],
+        "A keyboard with only a combination of its own maps nothing, not Default's keys")
+    manager.setMode(.off, for: comboOnly.identity.key)
+    precondition(manager.combos(sender: 11, default: both).isEmpty && !manager.maps(spaceCombos[3], default: both), "A keyboard left out has no combination")
+    manager.setMode(.default, for: comboOnly.identity.key); manager.setSources(nil, for: comboOnly.identity.key)
+    manager.defaultEnabled = false
+    precondition(manager.combos(sender: 11, default: both).isEmpty && manager.leftOut(sender: 11) && !manager.leftOut(sender: nil) && !manager.leftOut(sender: 99)
+        && manager.combos(sender: 99, default: both) == [spaceCombos[1]], "With Default off, a keyboard on Default is left out; keys that name no keyboard are not")
+    manager.defaultEnabled = true
+    let olderSuite = "io.gksdud.keyboard-combo-tests.\(UUID().uuidString)"
+    let olderDefaults = UserDefaults(suiteName: olderSuite)!
+    defer { olderDefaults.removePersistentDomain(forName: olderSuite) }
+    let older = ["own": SavedKeyboard(key: "own", name: "Own", detail: "", mode: .default, sources: [capsLock]),
+                 "following": SavedKeyboard(key: "following", name: "Following", detail: "", mode: .default)]
+    olderDefaults.set(try! JSONEncoder().encode(older), forKey: "knownKeyboards")
+    olderDefaults.set(encodeSources([command, spaceCombos[0]]), forKey: "source")
+    var upgraded = KeyboardManager(defaults: olderDefaults, discover: { [] }, bootSession: nil)
+    precondition(upgraded.known["own"]?.sources == [capsLock, spaceCombos[0]] && upgraded.known["following"]?.sources == nil,
+        "A keyboard with its own keys from an older version keeps Default's combinations")
+    upgraded.setSources([capsLock], for: "own")
+    upgraded = KeyboardManager(defaults: olderDefaults, discover: { [] }, bootSession: nil)
+    precondition(upgraded.known["own"]?.sources == [capsLock], "Only once: a combination removed later stays removed")
     let savedSuite = "io.gksdud.saved-keys-tests.\(UUID().uuidString)"
     let savedDefaults = UserDefaults(suiteName: savedSuite)!
     defer { savedDefaults.removePersistentDomain(forName: savedSuite) }
@@ -680,7 +711,7 @@ func renderKeyboardUI(to directory: String) throws {
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
         delegate.window.appearance = NSAppearance(named: appearance)
         settings.window.appearance = NSAppearance(named: appearance)
-        for tab in 0..<5 {
+        for tab in 0..<6 {
             delegate.tabButtons[tab].performClick(nil)
             precondition(delegate.selectedTab == tab && !delegate.tabPanels[tab].isHidden)
             precondition(delegate.tabPanels.filter { !$0.isHidden }.count == 1)
@@ -690,12 +721,12 @@ func renderKeyboardUI(to directory: String) throws {
         try save(delegate.window.contentView!, "settings-\(name).png")
         try save(settings.window.contentView!, "keyboards-\(name).png")
     }
-    precondition(delegate.tabButtons[4].contentTintColor == .controlAccentColor && delegate.tabButtons[0].contentTintColor == .controlAccentColor)
+    precondition(delegate.tabButtons[5].contentTintColor == .controlAccentColor && delegate.tabButtons[0].contentTintColor == .controlAccentColor)
     precondition(delegate.tabButtons[1].contentTintColor == .secondaryLabelColor)
     let updateEntry = delegate.item!.menu!.items[1]
     precondition(updateEntry.action == #selector(AppDelegate.showAbout) && !updateEntry.isHidden)
     delegate.showAbout()
-    precondition(delegate.selectedTab == 4 && !delegate.updateButton.isHidden)
+    precondition(delegate.selectedTab == 5 && !delegate.updateButton.isHidden)
     precondition(!delegate.updateSummary.string.contains("요약에 나타나면") && !delegate.updateSummary.string.contains("권한")
         && delegate.updateSummary.string.hasPrefix("v9.0.0\n* 설정을") && delegate.updateSummary.string.hasSuffix("\n\nv8.9.0\n* 이전 버전 항목입니다."))
     // Links in the release notes open from the summary and the warning alert.
@@ -742,7 +773,7 @@ func renderKeyboardUI(to directory: String) throws {
         && delegate.updateStatus.stringValue == "업데이트 확인 중…" && delegate.updateHeading.stringValue == "v8.9.5 → v9.0.0")
     delegate.updates = UpdateChecker(defaults: defaults, installedVersion: "9.0.0.1", channel: .stable)
     delegate.refreshUpdates()
-    precondition(delegate.tabButtons[4].accessibilityLabel() == "\(BuildKind.current.displayName) 탭" && delegate.updateButton.isHidden && updateEntry.isHidden && !delegate.updateArrow)
+    precondition(delegate.tabButtons[5].accessibilityLabel() == "\(BuildKind.appName) 탭" && delegate.updateButton.isHidden && updateEntry.isHidden && !delegate.updateArrow)
     defaults.set(false, forKey: "active")
     delegate.resetSelection()
     // Right Control goes last: the screenshots and later checks start from it.
@@ -848,6 +879,118 @@ func renderKeyboardUI(to directory: String) throws {
     engine.accessibilityTrusted = { true }
     for key in ["appSources", "appSourcesEnabled"] { defaults.removeObject(forKey: key) }
     delegate.sourceCache = nil; appSettings.refresh(force: true)
+    // The remote tab, and the machines to keep in sync: one connected and heard from, one connected and silent, one that
+    // asks to be connected, one found on the tailnet with its list open.
+    Sync.system = false
+    let syncSettings = delegate.syncSettings
+    precondition(syncSettings.mode.indexOfSelectedItem == 0 && !syncSettings.edit.isEnabled && syncSettings.error.isHidden)
+    var syncClock: TimeInterval = 1000, syncSent: [SyncPacket] = []
+    delegate.sync.now = { syncClock }
+    delegate.sync.wallMs = { 1_800_000_000_000 }
+    delegate.sync.deliver = { packet, _ in syncSent.append(packet) }
+    delegate.sync.localNames = { ["100.64.0.1"] }
+    syncSettings.mode.selectItem(at: 2); precondition(syncSettings.mode.sendAction(syncSettings.mode.action, to: syncSettings.mode.target))
+    precondition(engine.syncMode == .always && syncSettings.edit.isEnabled)
+    delegate.sync.pairing = true; syncSettings.refresh(force: true)
+    precondition(syncSettings.rows.isEmpty && syncSettings.notice.stringValue.isEmpty)
+    func press(_ row: Int) { let button = NSButton(); button.tag = row; syncSettings.act(button) }
+    let air = SyncLink.resolve("100.64.0.9")[0], mini = SyncLink.resolve("100.64.0.7")[0], studio = SyncLink.resolve("100.64.0.6")[0]
+    delegate.sync.candidatesForTests([air, mini, studio])
+    // One found is asked with a click, and connected once it is accepted there.
+    delegate.sync.take(.offer(SyncOffer(id: "render-1", name: "MacBook Air", hosts: ["100.64.0.9"], token: "token-1").text), from: air)
+    syncSettings.refresh(force: true)
+    precondition(syncSettings.rows == [.init(id: "render-1", title: "MacBook Air", detail: "", heard: true, action: .connect, listed: false)])
+    press(0)
+    precondition(syncSettings.notice.stringValue.isEmpty && syncSettings.table.selectedRow == 0
+        && syncSettings.rows == [.init(id: "render-1", title: "MacBook Air", detail: "", heard: false, stage: .waiting)] && delegate.sync.store.peers.isEmpty, "Asked, not yet accepted")
+    delegate.sync.take(.message(SyncMessage(device: "render-1", name: "MacBook Air", clock: 1, state: nil, fresh: false, session: false, half: SyncCipher.half().text),
+                                key: SyncCipher.invitation("token-1")), from: air)
+    precondition(delegate.sync.joining.isEmpty && delegate.sync.store.peers.map(\.id) == ["render-1"], "Accepted there: the key is made")
+    delegate.sync.take(.message(SyncMessage(device: "render-1", name: "MacBook Air", clock: 1, state: nil, fresh: false, session: false), key: delegate.sync.store.peers[0].key), from: air)
+    delegate.sync.store.peers += [SyncPeer(id: "render-0", name: "MacBook Pro", hosts: ["100.64.0.8"], key: "key-0")]
+    // One that asks here is listed with a button, and is not connected before the click.
+    syncSent = []; delegate.sync.take(.probe, from: studio)
+    guard syncSent.count == 1, case .offer(let handed) = syncSent[0], let own = SyncOffer(text: handed) else { preconditionFailure("Answered with an offer") }
+    precondition(own.id == delegate.sync.store.device && own.name == delegate.sync.name && own.hosts == ["100.64.0.1"] && own.token.count == 22)
+    let studioHalf = SyncCipher.half()
+    delegate.sync.take(.message(SyncMessage(device: "render-3", name: "Mac Studio", clock: 1, state: nil, fresh: false, session: false, join: ["100.64.0.6"], half: studioHalf.text),
+                                key: SyncCipher.invitation(own.token)), from: studio)
+    delegate.sync.take(.offer(SyncOffer(id: "render-2", name: "Mac mini", hosts: ["100.64.0.7"], token: "token-2").text), from: mini)
+    syncSettings.refresh(force: true)
+    precondition(syncSettings.rows == [.init(id: "render-1", title: "MacBook Air", detail: "100.64.0.9", heard: true),
+        .init(id: "render-0", title: "MacBook Pro", detail: "", heard: false), .init(id: "render-3", title: "Mac Studio", detail: "", heard: true, action: .accept, listed: false),
+        .init(id: "render-2", title: "Mac mini", detail: "", heard: true, action: .connect, listed: false)])
+    precondition(delegate.sync.store.peers.map(\.id) == ["render-1", "render-0"] && delegate.sync.store.peers[0].key.count == 43)
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        delegate.window.appearance = NSAppearance(named: appearance); delegate.selectTab(4)
+        try save(delegate.window.contentView!, "remote-section-\(name).png")
+        syncSettings.window.appearance = NSAppearance(named: appearance)
+        try save(syncSettings.window.contentView!, "sync-devices-\(name).png")
+    }
+    syncSettings.table.deselectAll(nil); precondition(!syncSettings.remove.isEnabled)
+    for row in [2, 3] {
+        syncSettings.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        precondition(!syncSettings.remove.isEnabled, "Not connected yet")
+    }
+    // Accepted, it is sent this machine's half, and is connected once it is heard with the key the two halves make.
+    syncSent = []; press(2)
+    guard syncSent.count == 1, case .message(let answer, let sealed) = syncSent[0], sealed == SyncCipher.invitation(own.token), let half = answer.half,
+          let studioKey = SyncCipher.pair(studioHalf.secret, with: half, token: own.token, asker: "render-3", accepter: delegate.sync.store.device) else { preconditionFailure("Answered with its half") }
+    precondition(delegate.sync.store.peers.map(\.id) == ["render-1", "render-0"] && syncSettings.rows[2] == .init(id: "render-3", title: "Mac Studio", detail: "", heard: false, stage: .settling)
+        && syncSettings.table.selectedRow == 2 && syncSettings.remove.isEnabled)
+    delegate.sync.take(.message(SyncMessage(device: "render-3", name: "Mac Studio", clock: 1, state: nil, fresh: false, session: false), key: studioKey), from: studio)
+    syncSettings.refresh(force: true)
+    precondition(delegate.sync.store.peers.map(\.id) == ["render-1", "render-0", "render-3"] && delegate.sync.store.peers[2] == SyncPeer(id: "render-3", name: "Mac Studio", hosts: ["100.64.0.6"], key: studioKey)
+        && syncSettings.rows[2] == .init(id: "render-3", title: "Mac Studio", detail: "100.64.0.6", heard: true) && syncSettings.table.selectedRow == 2 && syncSettings.remove.isEnabled)
+    // One that is not accepted there is said so.
+    press(3)
+    precondition(delegate.sync.joining["render-2"]?.hosts == ["100.64.0.7"] && syncSettings.rows[3] == .init(id: "render-2", title: "Mac mini", detail: "", heard: false, stage: .waiting)
+        && syncSettings.remove.isEnabled && syncSettings.notice.stringValue.isEmpty)
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        syncSettings.window.appearance = NSAppearance(named: appearance)
+        try save(syncSettings.window.contentView!, "sync-pairing-\(name).png")
+    }
+    syncClock += Sync.joinLife + 1; delegate.sync.update(); syncSettings.refresh(force: true)
+    precondition(syncSettings.rows.count == 3 && syncSettings.notice.stringValue.contains("Mac mini") && delegate.sync.found.isEmpty)
+    syncSettings.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    precondition(syncSettings.remove.isEnabled); syncSettings.remove.performClick(nil)
+    precondition(delegate.sync.store.peers.map(\.id) == ["render-1", "render-3"] && syncSettings.rows.count == 2 && delegate.sync.devices.count == 2
+        && delegate.sync.store.left.map(\.id) == ["render-0"], "Its key is dropped")
+    delegate.sync.take(.message(SyncMessage(device: "render-0", name: "MacBook Pro", clock: 1, state: nil, fresh: false, session: false), key: "key-0"), from: SyncLink.resolve("100.64.0.8")[0])
+    syncSettings.refresh(force: true); precondition(syncSettings.rows.count == 2, "A removed machine does not come back by itself")
+    engine.accessibilityTrusted = { false }; syncSettings.refresh(force: true)
+    precondition(!syncSettings.mode.isEnabled && !syncSettings.edit.isEnabled)
+    engine.accessibilityTrusted = { true }
+    syncSettings.mode.selectItem(at: 0); precondition(syncSettings.mode.sendAction(syncSettings.mode.action, to: syncSettings.mode.target))
+    precondition(engine.syncMode == .off && !syncSettings.edit.isEnabled && delegate.sync.devices.isEmpty && delegate.sync.found.isEmpty && delegate.sync.asking.isEmpty)
+    delegate.sync.pairing = false
+    // The apps that count as working on another machine, for the mode that follows them.
+    let remoteApps = delegate.remoteAppsSettings
+    precondition(!remoteApps.edit.isEnabled, "Not while synchronizing is off")
+    syncSettings.mode.selectItem(at: 2); precondition(syncSettings.mode.sendAction(syncSettings.mode.action, to: syncSettings.mode.target))
+    precondition(!remoteApps.edit.isEnabled, "Nor while it is always on")
+    syncSettings.mode.selectItem(at: 1); precondition(syncSettings.mode.sendAction(syncSettings.mode.action, to: syncSettings.mode.target))
+    precondition(engine.syncMode == .remote && remoteApps.edit.isEnabled && remoteApps.rows == RemoteApps.initial && !remoteApps.remove.isEnabled)
+    remoteApps.insert(URL(fileURLWithPath: "/System/Applications/Calculator.app")); remoteApps.insert(URL(fileURLWithPath: "/System/Applications/Calculator.app"))
+    precondition(remoteApps.rows.count == 2 && delegate.remoteApps.contains("com.apple.calculator")
+        && remoteApps.rows[remoteApps.table.selectedRow].bundleID == "com.apple.calculator" && remoteApps.remove.isEnabled, "Added once, and selected")
+    remoteApps.insert(Bundle.main.bundleURL); precondition(remoteApps.rows.count == 2, "Not this app")
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        delegate.window.appearance = NSAppearance(named: appearance); delegate.selectTab(4)
+        try save(delegate.window.contentView!, "remote-apps-section-\(name).png")
+        remoteApps.window.appearance = NSAppearance(named: appearance)
+        try save(remoteApps.window.contentView!, "remote-apps-\(name).png")
+    }
+    remoteApps.remove.performClick(nil)
+    precondition(remoteApps.rows == RemoteApps.initial && !delegate.remoteApps.contains("com.apple.calculator") && !remoteApps.remove.isEnabled)
+    remoteApps.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false); remoteApps.remove.performClick(nil)
+    precondition(remoteApps.rows.isEmpty && delegate.remoteApps.list.isEmpty, "Parsec can go too")
+    engine.accessibilityTrusted = { false }; syncSettings.refresh(force: true)
+    precondition(!remoteApps.edit.isEnabled && !remoteApps.add.isEnabled)
+    engine.accessibilityTrusted = { true }
+    syncSettings.mode.selectItem(at: 0); precondition(syncSettings.mode.sendAction(syncSettings.mode.action, to: syncSettings.mode.target))
+    defaults.removeObject(forKey: "sync.apps")
+    for key in ["sync", "sync.devices", "sync.device", "sync.left"] { defaults.removeObject(forKey: key) }
     // Caps Lock chosen as a Korean/English key while Caps Lock in Korean is on: the warning, then the tab once confirmed.
     // runCapsLockKeyTests checks the answers.
     defaults.set(true, forKey: "koreanCapsLock")
@@ -1468,7 +1611,7 @@ func runPermissionTests() {
     delegate.buildWindow()
     delegate.updatePressAccess()
     let settings: [NSControl] = [delegate.enabled, delegate.login, delegate.showInMenuBar, delegate.iconPicker, delegate.iconCaseSwitch, delegate.picker,
-                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.addedSources.enable, delegate.appSourcesSettings.enable] + delegate.specialButtons
+                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.remoteCommandSwitch, delegate.syncSettings.mode, delegate.addedSources.enable, delegate.appSourcesSettings.enable] + delegate.specialButtons
     precondition(settings.allSatisfy { !$0.isEnabled } && delegate.pressAccess.isEnabled, "Only the permission button is left")
     precondition(delegate.settingLabels.allSatisfy { $0.label.textColor == .disabledControlTextColor }, "Titles and hints dim too")
     delegate.picker.show([sources[0], sources[1]])

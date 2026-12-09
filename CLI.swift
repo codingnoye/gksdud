@@ -11,27 +11,30 @@ enum CLI {
     enum Kind: Equatable {
         case bool
         case choice([String])
-        // Korean/English keys, comma-separated; `single` leaves out the Space combinations, as a keyboard maps only those.
-        case keys(single: Bool)
+        // Korean/English keys, comma-separated; a keyboard's can also be `default`.
+        case keys(keyboard: Bool)
         case key
         case sources
-        var isList: Bool { if case .keys = self { return true }; return self == .sources }
+        // Apps by bundle ID, or by the path of an app to add.
+        case apps
+        var isList: Bool { if case .keys = self { return true }; return self == .sources || self == .apps }
     }
     struct Setting { let name: String; let kind: Kind; let title: String }
     enum Value: Equatable { case bool(Bool), text(String), list([String]), none }
 
     // In the order the app offers them.
     static let keyNames = ["right-command", "right-option", "caps-lock", "right-control", "ctrl-space", "cmd-space", "opt-space", "shift-space"]
-    static let singleKeyNames = Array(keyNames.prefix(4))
     static let iconNames = ["dud", "a", "ko-en", "character"]
     static let targetNames = (13...20).map { "F\($0)" }, switchTargetNames = Array(targetNames.dropLast())
     static let specialNames = ["off", "english", "block"]
     static let channelNames = ["stable", "prerelease", "canary"]
+    static let syncNames = ["off", "remote", "always"]
     static let settings: [Setting] = [
         Setting(name: "active", kind: .bool, title: "활성화"),
         Setting(name: "paused", kind: .bool, title: "일시정지 (앱을 다시 실행하면 풀림)"),
         Setting(name: "login", kind: .bool, title: "로그인 시 시작"),
-        Setting(name: "keys", kind: .keys(single: false), title: "한영 키"),
+        Setting(name: "keys", kind: .keys(keyboard: false), title: "한영 키"),
+        Setting(name: "shift-space-guard", kind: .bool, title: "Shift + Space 보정 (고급 설정)"),
         Setting(name: "target", kind: .choice(switchTargetNames), title: "내부 전환 키 (고급 설정)"),
         Setting(name: "keyboard-default", kind: .bool, title: "키보드 기본값 (고급 설정)"),
         Setting(name: "menubar", kind: .bool, title: "메뉴바에 표시"),
@@ -51,13 +54,16 @@ enum CLI {
         Setting(name: "app-sources", kind: .bool, title: "앱 포커스 시 입력 소스 전환"),
         Setting(name: "escape", kind: .bool, title: "ESC 누를 시 영소문자로 변경"),
         Setting(name: "universal-control", kind: .bool, title: "유니버설 컨트롤 호환 모드"),
+        Setting(name: "remote-command", kind: .bool, title: "Parsec ⌘ 호환 모드"),
+        Setting(name: "sync", kind: .choice(syncNames), title: "Tailscale로 입력 소스 동기화 (끔, 원격 조작 중, 항상)"),
+        Setting(name: "remote-apps", kind: .apps, title: "원격 프로그램 목록 (원격 조작 중 동기화할 앱)"),
         Setting(name: "telegram-enter", kind: .bool, title: "[실험실] 텔레그램 Enter 전송 보정"),
         Setting(name: "update-channel", kind: .choice(channelNames), title: "업데이트 채널 (정식 릴리즈, 프리릴리즈, 카나리아)"),
     ]
     // keyboard.<keyboard>.mode and keyboard.<keyboard>.keys.
     static let keyboardSettings: [Setting] = [
         Setting(name: "mode", kind: .choice(["on", "default", "off"]), title: "키보드별 적용"),
-        Setting(name: "keys", kind: .keys(single: true), title: "키보드별 한영 키 (default면 기본 한영 키를 따름)"),
+        Setting(name: "keys", kind: .keys(keyboard: true), title: "키보드별 한영 키 (default면 기본 한영 키를 따름)"),
     ]
     // source.<input source>.enabled and source.<input source>.key.
     static let sourceSettings: [Setting] = [
@@ -76,8 +82,8 @@ enum CLI {
     enum Operation: String { case set = "=", add = "+=", remove = "-=" }
     struct Change: Equatable { let address: Address; let operation: Operation; let value: Value }
     enum Command: Equatable {
-        case help(String?), version, start, quit, status, sources, keyboards
-        case get([Address]), set([Change]), toggle([Address]), source(String?)
+        case help(String?), version, start, quit, status, sources, keyboards, devices
+        case get([Address]), set([Change]), toggle([Address]), source(String?), pair(String?), unpair(String)
     }
     // `alert`: errors the settings window shows in a window show there too.
     struct Options: Equatable { var json = false, force = false, wait = false, alert = true }
@@ -126,6 +132,13 @@ enum CLI {
         case "status": command = try bare(.status)
         case "sources": command = try bare(.sources)
         case "keyboards": command = try bare(.keyboards)
+        case "devices": command = try bare(.devices)
+        case "pair", "unpair":
+            guard rest.count <= 1 else { throw UsageError("기기는 하나만 적어주세요. 이름에 공백이 있으면 따옴표로 감싸주세요.") }
+            guard rest.first?.trimmingCharacters(in: .whitespaces).isEmpty != true else { throw UsageError("\(name)에 기기를 적어주세요. gksdud devices로 확인하세요.") }
+            if name == "pair" { command = .pair(rest.first) }
+            else if let device = rest.first { command = .unpair(device) }
+            else { throw UsageError("unpair에 기기를 적어주세요. gksdud devices로 확인하세요.") }
         case "get": command = .get(try rest.map { try setting($0).0 })
         case "set": try needed(); command = .set(try rest.compactMap(change))
         case "toggle":
@@ -196,16 +209,16 @@ enum CLI {
             // F19 is also 19.
             guard let match = options.first(where: { $0.lowercased() == lower || $0 == "F\(text)" }) else { throw invalid }
             return .text(match)
-        case .keys(let single):
-            if single && lower == "default" && operation == .set { return .none }
+        case .keys(let keyboard):
+            if keyboard && lower == "default" && operation == .set { return .none }
             let names = list.map { $0.lowercased() }
-            guard !names.isEmpty, names.allSatisfy((single ? singleKeyNames : keyNames).contains) else { throw invalid }
+            guard !names.isEmpty, names.allSatisfy(keyNames.contains) else { throw invalid }
             return .list(names)
         case .key:
             if lower == "none" { return .none }
             guard keyNames.contains(lower) else { throw invalid }
             return .text(lower)
-        case .sources:
+        case .sources, .apps:
             guard !list.isEmpty else { throw invalid }
             return .list(list)
         }
@@ -215,9 +228,10 @@ enum CLI {
         switch kind {
         case .bool: return "on|off"
         case .choice(let options): return options.joined(separator: "|")
-        case .keys(let single): return single ? "<키>,...|default" : "<키>,..."
+        case .keys(let keyboard): return keyboard ? "<키>,...|default" : "<키>,..."
         case .key: return "<키>|none"
         case .sources: return "<입력 소스>,..."
+        case .apps: return "<앱>,..."
         }
     }
     static func text(_ value: Value, _ kind: Kind) -> String {
@@ -252,6 +266,9 @@ enum CLI {
       source [<입력 소스>]  입력 소스 전환 (ko, en, toggle, ID, 이름). 생략하면 현재 입력 소스
       sources               켜져 있는 입력 소스 목록
       keyboards             키보드 목록과 키보드별 설정
+      devices               동기화 기기 목록 (페어링을 연 동안에는 찾은 기기와 요청도)
+      pair [<기기>]         페어링 열기 (2분). 기기를 적으면 페어링 요청, 요청해 온 기기면 수락
+      unpair <기기>         페어링 해제
       start, quit           앱 실행/종료
       help [settings]       도움말, 설정 목록
       version               버전
@@ -259,7 +276,7 @@ enum CLI {
     옵션
       -j, --json            JSON으로 출력
       -f, --force           설정 창에서 확인을 묻는 변경도 진행
-      -w, --wait            source 전환이 끝날 때까지 대기 (최대 1초)
+      -w, --wait            source 전환(최대 1초), pair 페어링(최대 1분)이 끝날 때까지 대기
       --no-alert            오류를 창으로 띄우지 않고 결과로만 출력
 
     종료 코드: 0 성공, 1 일부 실패, 2 잘못된 인자, 3 앱이 꺼져 있거나 응답 없음
@@ -281,10 +298,10 @@ enum CLI {
         let nameWidth = rows.map { width($0.0) }.max()!, valueWidth = rows.map { width($0.1) }.max()!
         return (rows.map { "\(pad($0.0, nameWidth))  \(pad($0.1, valueWidth))  \($0.2)" } + ["",
             "<키>: \(keyNames.joined(separator: ", "))",
-            "      키보드별 한영 키는 앞의 네 개(단일키)만 가능",
             "<키보드>: gksdud keyboards의 ID 앞부분, 이름, 이름 일부. 모든 키보드는 * (셸에서는 'keyboard.*.mode=on'처럼 따옴표로)",
             "<입력 소스>: gksdud sources의 ID, 이름, ID 끝부분이나 일부. ko·en은 최근에 쓴 한국어·영어",
-            "목록 설정(keys, cycle, keyboard.<키보드>.keys)은 +=로 추가, -=로 제거"]).joined(separator: "\n")
+            "<앱>: 번들 ID (tv.parsec.www) 또는 앱 경로 (/Applications/Parsec.app)",
+            "목록 설정(keys, cycle, remote-apps, keyboard.<키보드>.keys)은 +=로 추가, -=로 제거"]).joined(separator: "\n")
     }
     // Terminal columns: Hangul and other wide characters take two.
     static let wideRanges: [ClosedRange<UInt32>] = [0x1100...0x115F, 0x2E80...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF,
@@ -299,6 +316,6 @@ enum CLI {
         }
         return ["settings": settings.map { describe($0, $0.name) } + keyboardSettings.map { describe($0, "keyboard.<키보드>.\($0.name)") }
                     + sourceSettings.map { describe($0, "source.<입력 소스>.\($0.name)") },
-                "keys": keyNames, "keyboard_keys": singleKeyNames]
+                "keys": keyNames, "keyboard_keys": keyNames]
     }
 }

@@ -345,9 +345,9 @@ extension AppDelegate {
         return !engine.keyboards.result.blockedTargets.contains(target.usage)
     }
     // Sources' keys that are Space combinations. A Korean/English combination wins over them.
-    var sourceCombos: [UInt64: String] {
+    var sourceCombos: [UInt64: String] { sourceCombos(besides: engine.chosenCombos) }
+    func sourceCombos(besides chosen: [UInt64]) -> [UInt64: String] {
         guard addedSourcesActive else { return [:] }
-        let chosen = engine.chosenCombos
         var combos: [UInt64: String] = [:]
         for (id, key) in engine.usedSourceKeys where spaceCombos.contains(key) && !chosen.contains(key) { combos[key] = id }
         return combos
@@ -393,9 +393,17 @@ extension AppDelegate {
     @discardableResult
     func switchHangul(_ pulse: (CGEvent, CGEvent)) -> Bool {
         retryStalledSwitch()
-        guard addedSourcesActive, let current = logicalSource, let target = hangulTarget(from: current) else {
+        // Typing on another machine with the sources in sync, the key goes on from the source both are in.
+        let base = syncBase
+        guard addedSourcesActive, let current = logicalSource, let target = hangulTarget(from: base ?? current) else {
+            if let base, let target = syncToggleTarget(from: base) {
+                syncAnnounce(target)
+                // This Mac is there already when it missed the last switch.
+                if currentSource?.id == target.id { return true }
+            }
             postSwitchPulse(pulse); return true
         }
+        syncAnnounce(target)
         return switchSource(to: target, from: current, pulse: pulse)
     }
     // A source's own key. False when there is nothing to switch with, so a Space goes back to the app; pressed in its source
@@ -406,8 +414,10 @@ extension AppDelegate {
               let pulse = nativeSwitchPulse(keyCode: engine.target.keyCode, marker: nativePulseMarker) else { return false }
         let enabled = activeSources()
         guard enabled.contains(where: { $0.id == id }) else { return false }
-        guard let target = keySourceTarget(id, current: current, returns: engine.sourceKeyReturns, enabled: enabled, history: sourceHistory) else { appSourceFocus.cancel(); return true }
+        // Typing on another machine, from the source both are in, as the Korean/English key does.
+        guard let target = keySourceTarget(id, current: syncBase ?? current, returns: engine.sourceKeyReturns, enabled: enabled, history: sourceHistory) else { appSourceFocus.cancel(); return true }
         rememberCapsBeforeSwitch(key)
+        syncAnnounce(target)
         _ = switchSource(to: target, from: current, pulse: pulse)
         return true
     }
@@ -756,7 +766,11 @@ extension AppDelegate {
     }
     @objc func selectAddedSource(_ sender: NSMenuItem) {
         appSourceFocus.cancel(); cancelSourceSwitch(discardKeys: true)
-        if let id = sender.representedObject as? String, let source = Self.sourceForID(id) { rememberCapsBeforeSwitch(); _ = TISSelectInputSource(source) }
+        if let id = sender.representedObject as? String, let source = Self.sourceForID(id) {
+            rememberCapsBeforeSwitch()
+            if let chosen = enabledSources().first(where: { $0.id == id }) { syncAnnounce(chosen) }
+            _ = TISSelectInputSource(source)
+        }
         updateInputIndicator()
     }
     func addedSourcesChanged() {
@@ -974,6 +988,7 @@ final class AddedSourcesSettings: NSObject, NSTableViewDataSource, NSTableViewDe
         table.reloadData()
         // An app's source is chosen among the ones in use here.
         owner.appSourcesSettings.refresh(force: force)
+        owner.syncSettings.refresh(force: force)
         // Only states the user has to act on.
         let text = !usable ? "" : error ?? currentWarning()
         for label in [warning, sheetWarning] { label.stringValue = text; label.isHidden = text.isEmpty }

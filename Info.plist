@@ -14,4 +14,5 @@
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleAllowMixedLocalizations</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>다른 기기의 gksdud와 입력 소스를 맞추는 데 사용합니다.</string>
 </dict></plist>

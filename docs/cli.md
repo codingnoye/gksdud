@@ -42,6 +42,9 @@ sudo ln -sf /Applications/gksdud.app/Contents/Helpers/gksdud /usr/local/bin/gksd
 | `source [<입력 소스>]` | 입력 소스 전환. 생략하면 현재 입력 소스 출력 |
 | `sources` | 켜져 있는 입력 소스 목록 (`*`가 현재) |
 | `keyboards` | 키보드 목록과 키보드별 설정 |
+| `devices` | 동기화 기기 목록 |
+| `pair [<기기>]` | 페어링 열기. 기기를 적으면 페어링 요청, 요청해 온 기기면 수락 |
+| `unpair <기기>` | 페어링 해제 |
 | `start`, `quit` | 앱 실행/종료 |
 | `help [settings]`, `version` | 도움말, 설정 목록, 버전 |
 
@@ -49,7 +52,7 @@ sudo ln -sf /Applications/gksdud.app/Contents/Helpers/gksdud /usr/local/bin/gksd
 | --- | --- |
 | `-j`, `--json` | JSON으로 출력 |
 | `-f`, `--force` | 설정 창에서 확인을 묻는 변경도 진행 |
-| `-w`, `--wait` | `source` 전환이 끝날 때까지 대기 (최대 1초) |
+| `-w`, `--wait` | `source` 전환(최대 1초), `pair` 페어링(최대 1분)이 끝날 때까지 대기 |
 | `--no-alert` | 오류를 창으로 띄우지 않고 결과로만 출력 |
 
 ### 일시정지와 끄기
@@ -78,6 +81,19 @@ gksdud source             # 현재 입력 소스 ID
 - 다국어 및 추가 입력 소스 관리를 쓰지 않을 때 `source`로 한국어나 영어로 바꾸면, 이후 한영 키는 한국어↔영어로 전환됩니다. 다른 입력 소스로 바꾸면 한영 키로 원래 입력 소스로 돌아옵니다.
 - 전환 요청만 보내고 바로 끝납니다. 전환 직후 글자를 입력하는 스크립트라면 `--wait`를 붙여 주세요.
 
+### 동기화 기기
+
+```sh
+gksdud pair               # 2분 동안 페어링 열기 (기기 설정 창을 연 것과 같음)
+gksdud pair "MacBook Air" # 찾은 기기에 페어링 요청, 요청해 온 기기면 수락
+gksdud pair mini --wait   # 페어링될 때까지 대기
+gksdud devices            # 기기 목록과 상태 (페어링을 연 동안에는 찾은 기기도)
+gksdud unpair mini        # 페어링 해제
+```
+
+- 두 Mac 모두 페어링을 열어야(`gksdud pair` 또는 기기 설정 창) 서로 찾습니다. 한쪽이 요청하면 다른 쪽에서 수락하고, 양쪽이 서로 요청하면 수락 없이 페어링됩니다.
+- `<기기>`는 `gksdud devices`의 ID 앞부분(4자 이상), 이름, 이름 일부입니다.
+
 ## 설정
 
 `gksdud help settings`로도 볼 수 있습니다. 설정 창에서 바꿀 때와 똑같이 검사하고 적용합니다.
@@ -90,6 +106,7 @@ gksdud source             # 현재 입력 소스 ID
 | `keys` | `<키>,...` | 한영 키 |
 | `target` | `F13` ~ `F19` | 고급 설정 → 내부 전환 키 |
 | `keyboard-default` | `on`, `off` | 고급 설정 → 기본값 |
+| `shift-space-guard` | `on`, `off` | 고급 설정 → Shift + Space 보정 |
 | `menubar` | `on`, `off` | 메뉴바에 표시 |
 | `replace-input-menu` | `on`, `off` | Mac 입력기 아이콘 대체 |
 | `icon-case` | `on`, `off` | 대소문자를 영문 아이콘에 반영 |
@@ -107,6 +124,9 @@ gksdud source             # 현재 입력 소스 ID
 | `app-sources` | `on`, `off` | 앱 포커스 시 입력 소스 전환 → 활성화 |
 | `escape` | `on`, `off` | ESC 누를 시 영소문자로 변경 |
 | `universal-control` | `on`, `off` | 유니버설 컨트롤 호환 모드 |
+| `remote-command` | `on`, `off` | Parsec ⌘ 호환 모드 |
+| `sync` | `off`, `remote`, `always` | Tailscale로 동기화 (끔, 원격 조작 중, 항상) |
+| `remote-apps` | `<앱>,...` | Tailscale로 동기화 → 원격 프로그램 목록 |
 | `telegram-enter` | `on`, `off` | `[실험실]` 텔레그램 Enter 전송 보정 |
 | `update-channel` | `stable`, `prerelease`, `canary` | gksdud 탭 → 업데이트 채널 |
 | `keyboard.<키보드>.mode` | `on`, `default`, `off` | 고급 설정 → 키보드별 적용 |
@@ -115,9 +135,10 @@ gksdud source             # 현재 입력 소스 ID
 | `source.<입력 소스>.key` | `<키>`, `none` | 입력 소스 설정 → 전용 전환 키 |
 | `source.<입력 소스>.internal-key` | `auto`, `F13` ~ `F20` | 입력 소스 설정 → 내부 키 |
 
-- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`. 키보드별 한영 키는 앞의 네 개(단일키)만 가능합니다.
+- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`.
 - `<키보드>`: `gksdud keyboards`에 나오는 ID 앞부분(4자 이상), 이름, 이름 일부. `*`는 모든 키보드입니다. 이름이 같은 키보드는 함께 바뀝니다. 이름에 공백이 있으면 전체를 따옴표로 감싸 주세요: `"keyboard.Magic Keyboard.mode=off"`
 - `<입력 소스>`: `gksdud sources`의 ID, 이름, ID 끝부분이나 일부. `ko`·`en`은 최근에 쓴 한국어·영어 입력 소스입니다. 같은 언어의 입력 소스가 여럿이면 ID로 지정하세요.
+- `<앱>`: 번들 ID(`tv.parsec.www`) 또는 앱 경로(`/Applications/Parsec.app`). 목록에 있는 앱은 이름으로도 지정합니다.
 - on/off 대신 `true`/`false`, `yes`/`no`, `1`/`0`도 가능합니다.
 
 ```sh

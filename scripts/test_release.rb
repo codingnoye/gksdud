@@ -360,9 +360,10 @@ class ReleaseTests < Minitest::Test
     workflow = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
     triggers = workflow.fetch('on') { workflow.fetch(true) }
     inputs = triggers.fetch('workflow_dispatch').fetch('inputs')
-    assert_equal %w[make_latest release_summary release_warning source_ref version], inputs.keys.sort
+    assert_equal %w[make_latest release_misc release_summary release_warning source_ref version], inputs.keys.sort
     assert_equal true, inputs.fetch('make_latest').fetch('default')
     refute inputs.fetch('release_warning').fetch('required')
+    refute inputs.fetch('release_misc').fetch('required')
     assert_equal 'main', inputs.fetch('source_ref').fetch('default')
     steps = workflow.fetch('jobs').fetch('release').fetch('steps')
     publish = steps.find { |step| step['name'] == 'Publish verified stable draft' }
@@ -378,7 +379,7 @@ class ReleaseTests < Minitest::Test
     assert_equal 'false', create_tag.fetch('if')[/== '([^']+)'/, 1]
   end
 
-  def publication_result(draft: true, prerelease: false, actual_tag: 'v1.2.0', summary: 'Input fixes', warning: '', latest: 'true', view_exit: 0, edit_exit: 0,
+  def publication_result(draft: true, prerelease: false, actual_tag: 'v1.2.0', summary: 'Input fixes', warning: '', misc: '', latest: 'true', view_exit: 0, edit_exit: 0,
                          stable_tags: 'v1.1.10 v1.2.0 v1.0.0')
     Dir.mktmpdir('gksdud-publish-test-') do |dir|
       File.write("#{dir}/gh", <<~RUBY)
@@ -397,7 +398,7 @@ class ReleaseTests < Minitest::Test
         exit ENV.fetch('EDIT_EXIT').to_i
       RUBY
       File.chmod(0755, "#{dir}/gh")
-      env = { 'PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'RELEASE_SUMMARY' => summary, 'RELEASE_WARNING' => warning, 'MAKE_LATEST' => latest,
+      env = { 'PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'RELEASE_SUMMARY' => summary, 'RELEASE_WARNING' => warning, 'RELEASE_MISC' => misc, 'MAKE_LATEST' => latest,
               'RELEASE_JSON' => JSON.generate(tagName: actual_tag, isDraft: draft, isPrerelease: prerelease),
               'CAPTURE' => "#{dir}/args.json", 'NOTES' => "#{dir}/notes.md",
               'VIEW_EXIT' => view_exit.to_s, 'EDIT_EXIT' => edit_exit.to_s, 'GITHUB_OUTPUT' => "#{dir}/output", 'STABLE_TAGS' => stable_tags }
@@ -423,6 +424,8 @@ class ReleaseTests < Minitest::Test
     refute_includes notes, '<!-- 게시 전'
     assert_includes notes, 'brew install --cask codingnoye/tap/gksdud'
     refute_includes notes, '### 경고'
+    refute_includes notes, '### 기타', 'No other notes, no section'
+    refute_includes notes, '<!--'
   end
 
   def test_publish_can_leave_the_latest_release_alone
@@ -435,6 +438,13 @@ class ReleaseTests < Minitest::Test
     status, _, notes, output = publication_result(summary: '- 서명 변경', warning: " - 손쉬운 사용 권한을 다시 허용\n")
     assert status.success?, output
     assert_includes notes, "### 요약\n\n- 서명 변경\n\n### 경고\n\n- 손쉬운 사용 권한을 다시 허용\n\n### 설치"
+  end
+
+  def test_publish_adds_other_notes_before_installation
+    status, _, notes, output = publication_result(summary: '- 동기화', warning: '- 권한', misc: "* @someone: 제보 (#1)\n")
+    assert status.success?, output
+    assert_includes notes, "### 요약\n\n- 동기화\n\n### 경고\n\n- 권한\n\n### 기타\n\n* @someone: 제보 (#1)\n\n### 설치"
+    refute_includes notes, '<!--'
   end
 
   def test_published_release_is_not_edited_on_retry

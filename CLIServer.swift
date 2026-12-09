@@ -81,6 +81,9 @@ extension AppDelegate {
             case .source(let spec): return try commandSource(spec)
             case .sources: return commandSources()
             case .keyboards: return commandKeyboards()
+            case .devices: return commandDevices()
+            case .pair(let spec): return try commandPair(spec)
+            case .unpair(let spec): return try commandUnpair(spec)
             case .quit:
                 DispatchQueue.main.async { NSApp.terminate(nil) }
                 return CommandReply(text: "gksdud를 종료합니다.")
@@ -122,6 +125,7 @@ extension AppDelegate {
         case "keys": return .list(keyNames(engine.defaultSources))
         case "target": return .text(engine.target.name)
         case "keyboard-default": return .bool(engine.keyboards.defaultEnabled)
+        case "shift-space-guard": return .bool(engine.shiftSpaceGuard)
         case "long-press": return .bool(engine.longPressCapsLock)
         case "preserve-case": return .bool(engine.preserveCapsLock)
         case "korean-caps-lock": return .bool(engine.koreanCapsLock)
@@ -129,6 +133,9 @@ extension AppDelegate {
         case "escape": return .bool(engine.escapeToEnglish)
         case "backquote": return .bool(engine.swapBackquote)
         case "universal-control": return .bool(engine.universalControlCompat)
+        case "remote-command": return .bool(engine.remoteCommand)
+        case "sync": return .text(engine.syncMode.rawValue)
+        case "remote-apps": return .list(remoteApps.list.map(\.bundleID).sorted())
         case "telegram-enter": return .bool(engine.telegramEnterFix)
         case "added-sources": return .bool(engine.addedSourcesEnabled)
         case "app-sources": return .bool(appSourceRules.enabled)
@@ -193,6 +200,20 @@ extension AppDelegate {
         throw CLI.UsageError("'\(spec)' 입력 소스를 찾지 못했습니다. gksdud sources로 켜져 있는 입력 소스를 확인하세요.")
     }
 
+    // An app on the list by its bundle ID or name. One to add, by its bundle ID or path.
+    func matchRemoteApp(_ spec: String, listed: Bool) throws -> String {
+        let lower = spec.lowercased()
+        if let app = remoteApps.list.first(where: { $0.bundleID.lowercased() == lower || $0.name.lowercased() == lower }) {
+            // Taken off and put back in one command, it keeps its name.
+            foundAppNames[app.bundleID] = app.name
+            return app.bundleID
+        }
+        guard !listed else { throw CLI.UsageError("'\(spec)'은 원격 프로그램 목록에 없습니다. gksdud get remote-apps로 확인하세요.") }
+        guard let app = findApp(spec) else { throw CLI.UsageError("'\(spec)' 앱을 찾지 못했습니다. 번들 ID나 앱 경로를 적어주세요.") }
+        guard RemoteApps.listable(app.bundleID) else { throw CLI.UsageError("\(app.name)은 목록에 넣을 수 없습니다.") }
+        foundAppNames[app.bundleID] = app.name
+        return app.bundleID
+    }
     // A source's settings can be cleared after macOS stops offering it, so a saved ID names it too.
     func matchSourceID(_ spec: String) throws -> String {
         let saved = cycleOrder + engine.sourceKeys.keys + engine.disabledSources
@@ -203,6 +224,7 @@ extension AppDelegate {
         let setting = try CLI.setting(change.address.label).1
         var value = change.value
         if case (.sources, .list(let specs)) = (setting.kind, value) { value = .list(try specs.map { try matchSource($0).id }) }
+        if case (.apps, .list(let specs)) = (setting.kind, value) { value = .list(try specs.map { try matchRemoteApp($0, listed: change.operation == .remove) }) }
         if let spec = change.address.source {
             return [CommandItem(setting: setting, keyboard: nil, source: try matchSourceID(spec), operation: change.operation, value: value)]
         }
@@ -213,13 +235,15 @@ extension AppDelegate {
     func commandTarget(_ item: CommandItem, current: CLI.Value) throws -> CLI.Value {
         guard case .list(let given) = item.value else { return item.value }
         var base: [String] = []
-        if case .list(let list) = current { base = list } else if item.keyboard != nil { base = keyNames(engine.mappedSources) }
+        if case .list(let list) = current { base = list } else if item.keyboard != nil { base = keyNames(engine.defaultSources) }
         var list = item.operation == .add ? base + given : item.operation == .remove ? base.filter { !given.contains($0) } : given
-        if case .keys(let single) = item.setting.kind {
-            list = (single ? CLI.singleKeyNames : CLI.keyNames).filter(list.contains)
+        if case .keys = item.setting.kind {
+            list = CLI.keyNames.filter(list.contains)
             // A keyboard with no key of its own follows the default keys, as in the keyboard sheet.
             if list.isEmpty { if item.keyboard != nil { return .none }; throw CLI.UsageError("한영 키를 하나 이상 골라주세요.") }
         } else { list = unique(list) }
+        // In the order they are read back.
+        if item.setting.kind == .apps { list.sort() }
         return .list(list)
     }
 
@@ -280,6 +304,17 @@ extension AppDelegate {
         case "escape": return flip(escapeSwitch) { toggleFeature(escapeSwitch) }
         case "backquote": return flip(backquoteSwitch) { toggleFeature(backquoteSwitch) }
         case "universal-control": return flip(universalControlSwitch) { toggleFeature(universalControlSwitch) }
+        case "remote-command": return flip(remoteCommandSwitch) { toggleFeature(remoteCommandSwitch) }
+        case "sync":
+            guard syncSettings.mode.isEnabled, let index = text.flatMap({ CLI.syncNames.firstIndex(of: $0) }) else { return accessibilityHint }
+            syncSettings.mode.selectItem(at: index); syncSettings.changeMode()
+        case "remote-apps":
+            // In either mode: the list tells this Mac's keys go elsewhere in both.
+            guard trusted else { return accessibilityHint }
+            let apps = remoteApps, wanted = list ?? []
+            for app in apps.list where !wanted.contains(app.bundleID) { apps.remove(app.bundleID) }
+            for id in wanted where !apps.list.contains(where: { $0.bundleID == id }) { apps.add(RemoteApp(bundleID: id, name: foundAppNames[id] ?? id)) }
+            remoteAppsSettings.refresh()
         case "telegram-enter": return flip(telegramEnterSwitch) { toggleFeature(telegramEnterSwitch) }
         case "icon":
             guard iconPicker.isEnabled, let index = text.flatMap({ CLI.iconNames.firstIndex(of: $0) }) else { return accessibilityHint }
@@ -296,6 +331,9 @@ extension AppDelegate {
             // Turning Default on applies to every keyboard left on Default.
             changeKeyboards(Set(engine.keyboards.known.values.filter { $0.mode == .default }.map(\.key)),
                             change: { engine.keyboards.defaultEnabled = on }, undo: { engine.keyboards.defaultEnabled = saved })
+        case "shift-space-guard":
+            guard advancedButton.isEnabled else { return accessibilityHint }
+            engine.shiftSpaceGuard = on; keyboardSettings?.refresh()
         case "special-chars":
             let mode = text.flatMap { CLI.specialNames.firstIndex(of: $0) } ?? 0
             guard let button = specialButtons.first(where: { $0.tag == (mode == 0 ? specialMode.rawValue : mode) }), button.isEnabled else { return accessibilityHint }
@@ -510,9 +548,9 @@ extension AppDelegate {
         let rows = list.map { keyboard in
             ("\(keyboard.key.prefix(8))  \(keyboard.name)", "\(manager.connected.contains(keyboard.key) ? "연결됨" : "연결 안 됨")  mode=\(keyboard.mode.rawValue) keys=\(keys(keyboard))")
         }
-        let header = "기본값: \(manager.defaultEnabled ? "on" : "off"), 기본 한영 키: \(keyNames(engine.mappedSources).joined(separator: ","))"
+        let header = "기본값: \(manager.defaultEnabled ? "on" : "off"), 기본 한영 키: \(keyNames(engine.defaultSources).joined(separator: ","))"
         return CommandReply(text: ([header] + (rows.isEmpty ? [] : [aligned(rows)])).joined(separator: "\n"), json: [
-            "ok": true, "default": manager.defaultEnabled, "default_keys": keyNames(engine.mappedSources),
+            "ok": true, "default": manager.defaultEnabled, "default_keys": keyNames(engine.defaultSources),
             "keyboards": list.map { keyboard -> [String: Any] in
                 ["id": keyboard.key, "name": keyboard.name, "detail": keyboard.detail, "connected": manager.connected.contains(keyboard.key),
                  "mode": keyboard.mode.rawValue, "keys": keyboard.sources.map { keyNames($0) as Any } ?? NSNull()]
@@ -535,8 +573,10 @@ extension AppDelegate {
         let pulse = engine.active ? nativeSwitchPulse(keyCode: engine.target.keyCode, marker: nativePulseMarker) : nil
         if spec.lowercased() == "toggle" {
             guard let pulse else { return .failure("gksdud가 꺼져 있어 한영 전환을 할 수 없습니다.") }
-            let target = addedSourcesActive ? hangulTarget(from: from)
-                : sourceHistory.previous(of: from.id).flatMap { id in enabled.first { $0.id == id } }
+            // Typing on another machine, the switch goes on from the source both are in, as the key's does.
+            let base = syncBase
+            let target = addedSourcesActive ? hangulTarget(from: base ?? from)
+                : base.flatMap(syncToggleTarget) ?? sourceHistory.previous(of: from.id).flatMap { id in enabled.first { $0.id == id } }
             rememberCapsBeforeSwitch()
             guard switchHangul(pulse) else { return .failure("입력 소스를 전환하지 못했습니다.") }
             return switched(to: target, method: "shortcut")
@@ -544,8 +584,11 @@ extension AppDelegate {
         let target = try matchSource(spec)
         guard target.id != from.id else {
             appSourceFocus.cancel()
+            // The machine typed on may not be there, as when this Mac missed a switch: it is told, as the menu tells it.
+            if let base = syncBase, base.id != target.id { syncAnnounce(target) }
             return CommandReply(text: "\(target.id) (이미 선택됨)", json: ["ok": true, "switched": false, "from": describe(from), "to": describe(target)])
         }
+        syncAnnounce(target)
         if let pulse {
             rememberCapsBeforeSwitch()
             guard switchSource(to: target, from: from, pulse: pulse) else { return .failure("입력 소스를 전환하지 못했습니다.") }
@@ -553,6 +596,86 @@ extension AppDelegate {
         }
         guard let source = Self.sourceForID(target.id), TISSelectInputSource(source) == noErr else { return .failure("입력 소스를 전환하지 못했습니다.") }
         return switched(to: target, method: "select")
+    }
+
+    // MARK: Sync devices
+
+    // As the device list shows them: `request` asks here and waits to be accepted, `waiting` was asked from here,
+    // `pairing` was accepted here and is not heard with the key yet, `found` has its list open and can be asked.
+    func deviceState(_ row: SyncSettings.Row) -> String {
+        row.action == .accept ? "request" : row.action == .connect && !row.listed ? "found" : row.stage == .waiting ? "waiting" : row.stage == .settling ? "pairing" : "paired"
+    }
+    func describe(_ row: SyncSettings.Row) -> [String: Any] {
+        var entry: [String: Any] = ["id": row.id, "name": row.title, "state": deviceState(row), "heard": row.heard]
+        if !row.detail.isEmpty { entry["address"] = row.detail }
+        return entry
+    }
+    func commandDevices() -> CommandReply {
+        let rows = syncSettings.deviceRows()
+        let lines = rows.map { row -> (String, String) in
+            let state: String
+            switch deviceState(row) {
+            case "request": state = "페어링 요청함 (gksdud pair \(row.id.prefix(8))로 수락)"
+            case "found": state = "페어링 가능"
+            case "waiting": state = "\(row.title)에서 수락 필요"
+            case "pairing": state = "페어링 중"
+            default: state = row.heard ? "페어링됨  \(row.detail)" : "페어링됨 (응답 없음)"
+            }
+            return ("\(row.id.prefix(8))  \(row.title)", state)
+        }
+        let issues = sync.failed ? ["동기화 포트를 열지 못했습니다."] : []
+        var json: [String: Any] = ["ok": true, "sync": engine.syncMode.rawValue, "pairing": sync.pairing, "devices": rows.map(describe)]
+        if !issues.isEmpty { json["issues"] = issues }
+        return CommandReply(text: ((rows.isEmpty ? ["기기가 없습니다."] : [aligned(lines)]) + issues).joined(separator: "\n"), json: json)
+    }
+    // By the start of its ID, by its name, or by a part of its name.
+    func matchDevice(_ spec: String, in rows: [SyncSettings.Row]) throws -> SyncSettings.Row? {
+        let lower = spec.lowercased()
+        let rules: [(SyncSettings.Row) -> Bool] = [
+            { lower.count >= 4 && $0.id.lowercased().hasPrefix(lower) }, { $0.title.lowercased() == lower }, { $0.title.lowercased().contains(lower) },
+        ]
+        for rule in rules {
+            let matches = rows.filter(rule)
+            if matches.count == 1 { return matches[0] }
+            if matches.count > 1 { throw CLI.UsageError("'\(spec)'에 맞는 기기가 여럿입니다: \(matches.map { "\($0.title) (\($0.id.prefix(8)))" }.joined(separator: ", ")). gksdud devices의 ID 앞부분으로 골라주세요.") }
+        }
+        return nil
+    }
+    // What opening the device list does, for a while: this Mac finds the others that did the same and is found by them.
+    // A machine named is asked, or accepted when it is the one asking.
+    func commandPair(_ spec: String?) throws -> CommandReply {
+        syncSettings.refresh(force: true)
+        guard engine.accessibilityTrusted() else { return .failure(accessibilityHint) }
+        guard engine.syncMode != .off else { return .failure("동기화가 꺼져 있습니다. gksdud set sync=always 또는 sync=remote로 켜주세요.") }
+        sync.look()
+        guard let spec else { return commandDevices() }
+        guard let row = try matchDevice(spec, in: syncSettings.deviceRows()) else {
+            var reply = CommandReply.failure("'\(spec)' 기기를 찾지 못했습니다. 그 Mac에서도 기기 설정 창을 열거나 gksdud pair를 실행해주세요.")
+            // The others may not have answered yet: the tool asks again for a few seconds.
+            if sync.searching { reply.json["searching"] = true }
+            return reply
+        }
+        var text = ""
+        switch deviceState(row) {
+        case "request": text = sync.accept(row.id) ? "페어링 수락" : ""
+        case "waiting": text = "이미 요청함 (\(row.title)에서 수락 필요)"
+        case "pairing": text = "페어링 중"
+        default:
+            if row.action == .connect { text = sync.connect(row.id) ? "페어링 요청 (\(row.title)에서 수락 필요)" : "" }
+            else { text = "이미 페어링됨" }
+        }
+        guard !text.isEmpty else { return .failure("\(row.title)에 페어링을 요청하지 못했습니다.") }
+        syncSettings.refresh(force: true)
+        let now = syncSettings.deviceRows().first { $0.id == row.id } ?? row
+        return CommandReply(text: "\(row.title): \(text)", json: ["ok": true, "device": describe(now)])
+    }
+    // As the list's minus button: a machine connected, or one asked or accepted and not connected yet.
+    func commandUnpair(_ spec: String) throws -> CommandReply {
+        guard let row = try matchDevice(spec, in: syncSettings.deviceRows().filter(\.listed)) else {
+            return .failure("'\(spec)'은 페어링된 기기가 아닙니다. gksdud devices로 확인하세요.")
+        }
+        sync.remove(row.id); syncSettings.refresh(force: true)
+        return CommandReply(text: "\(row.title): 페어링 해제", json: ["ok": true, "device": ["id": row.id, "name": row.title]])
     }
 
     // MARK: Installing

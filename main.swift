@@ -146,7 +146,17 @@ final class Engine {
     }
     // Keyboards map only the single keys, so a keyboard's Default follows just these.
     var mappedSources: [UInt64] { selectable(defaultSources) ?? [] }
-    var chosenCombos: [UInt64] { active && !paused ? defaultSources.filter(spaceCombos.contains) : [] }
+    var chosenCombos: [UInt64] { combos(sender: nil) }
+    // The combinations for a key from the keyboard `sender` names, which can have keys of its own.
+    func combos(sender: UInt64?) -> [UInt64] { active && !paused ? keyboards.combos(sender: sender, default: defaultSources) : [] }
+    // Whether a Korean/English key, Default's or a keyboard's own, is `key`.
+    func switches(_ key: UInt64) -> Bool { defaultSources.contains(key) || keyboards.maps(key, default: defaultSources) }
+    // On, a Space after other keys typed under the same Shift is typed. Off, Shift + Space always switches.
+    var shiftSpaceGuard: Bool {
+        get { defaults.object(forKey: "shiftSpaceGuard") == nil || defaults.bool(forKey: "shiftSpaceGuard") }
+        set { defaults.set(newValue, forKey: "shiftSpaceGuard") }
+    }
+    var usesShiftSpace: Bool { switches(spaceCombos[3]) || usedSourceKeys.values.contains(spaceCombos[3]) }
     var active: Bool { defaults.object(forKey: "active") == nil || defaults.bool(forKey: "active") }
     // Off for a while from the command line, such as while another app is in front: keyboards keep their own keys and the
     // tap stops, but the shortcut and the input menu stay, so it turns back on at once. Not saved; turning activation on ends it.
@@ -158,6 +168,9 @@ final class Engine {
     var escapeToEnglish: Bool { defaults.bool(forKey: "escapeToEnglish") }
     var swapBackquote: Bool { defaults.bool(forKey: "swapBackquote") }
     var universalControlCompat: Bool { defaults.bool(forKey: "universalControlCompat") }
+    // Command alone from a remote desktop keyboard is the Korean/English key.
+    var remoteCommand: Bool { defaults.bool(forKey: "remoteCommand") }
+    var syncMode: SyncMode { defaults.string(forKey: "sync").flatMap(SyncMode.init) ?? .off }
     var telegramEnterFix: Bool { defaults.bool(forKey: "telegramEnter") }
     // A Caps Lock chosen as a Korean/English key reaches macOS as the reserved F-key, never as Caps Lock; so does a source's key.
     // `fallback` checks default keys before they are saved.
@@ -586,11 +599,12 @@ struct SpaceComboGate {
         if !flags.contains(.maskShift) { typedWithShift = false }
         else if type == .keyDown && code != Int64(kVK_Space) { typedWithShift = true }
     }
-    mutating func handle(down: Bool, repeatKey: Bool, flags: CGEventFlags, chosen: [UInt64]) -> (consume: Bool, switchNow: Bool) {
+    // `guarded` off, Shift + Space switches whatever was typed under that Shift.
+    mutating func handle(down: Bool, repeatKey: Bool, flags: CGEventFlags, chosen: [UInt64], guarded: Bool = true) -> (consume: Bool, switchNow: Bool) {
         if repeatKey { return (down && held, false) }
         if !down { defer { held = false }; return (held, false) }
         // A fresh press, even after a release missed while the tap was disabled.
-        held = (spaceCombo(flags: flags).map(chosen.contains) ?? false) && !(typedWithShift && flags.contains(.maskShift))
+        held = (spaceCombo(flags: flags).map(chosen.contains) ?? false) && !(guarded && typedWithShift && flags.contains(.maskShift))
         return (held, held)
     }
 }
@@ -810,6 +824,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var appSourceFocus = AppSourceFocus()
     lazy var appSourcesSettings = AppSourcesSettings(owner: self)
+    lazy var sync = Sync(owner: self)
+    lazy var syncSettings = SyncSettings(owner: self)
+    lazy var remoteAppsSettings = RemoteAppsSettings(owner: self)
+    var remoteSenders = RemoteSenders()
+    var loneCommand = LoneCommandGate()
+    // The last key or click came from another machine's keyboard or pointer.
+    var remoteControlled = false
+    var frontBundleID: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    // The apps a command names, and what each one found is called until the command lists it.
+    var findApp: (String) -> RemoteApp? = RemoteApps.find
+    var foundAppNames: [String: String] = [:]
+    lazy var remoteFront: () -> Bool = { [unowned self] in self.frontBundleID().map(self.remoteApps.contains) ?? false }
+    // A scroll or drag this recently, which the tap does not see.
+    var remotePointerMoved: (TimeInterval) -> Bool = { elapsed in
+        [CGEventType.scrollWheel, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) <= elapsed
+        }
+    }
     // Whether the app with keyboard focus answers at once. One that does has gone through the events sent to it a while ago.
     var keyFocusAnswers: () -> Bool = {
         let system = AXUIElementCreateSystemWide()
@@ -875,6 +907,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let escapeSwitch = NSButton(checkboxWithTitle: "ESC 누를 시 영소문자로 변경", target: nil, action: nil)
     let backquoteSwitch = NSButton(checkboxWithTitle: "한글 상태에서 ₩와 ` 반전", target: nil, action: nil)
     let universalControlSwitch = NSButton(checkboxWithTitle: "유니버설 컨트롤 호환 모드", target: nil, action: nil)
+    let remoteCommandSwitch = NSButton(checkboxWithTitle: "Parsec ⌘ 호환 모드", target: nil, action: nil)
     let telegramEnterSwitch = NSButton(checkboxWithTitle: "[실험실] 텔레그램 Enter 전송 보정", target: nil, action: nil)
     var backquote = BackquoteSwap()
     let installCLI = NSButton(title: "CLI 설치", target: nil, action: nil)
@@ -917,7 +950,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if let tap = keyTap { CFMachPortInvalidate(tap) }
         releaseHeldKeys()
         keyTapSource = nil; keyTap = nil; pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate()
-        sourceKeyGate.held.removeAll(); observedCaps = nil; backquote.reset(); telegramComposition.reset()
+        sourceKeyGate.held.removeAll(); observedCaps = nil; backquote.reset(); loneCommand = LoneCommandGate(); remoteControlled = false
+        telegramComposition.reset()
     }
     func ensureKeyTap() {
         defer { updateRemoteHold() }
@@ -946,6 +980,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 let ours = event.getIntegerValueField(.eventSourceUserData) == owner.nativePulseMarker
                 if !ours && owner.sourceDiscardedKeys.consumes(event) { return nil }
                 if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { owner.sourceMouseDown() }
+                if !ours && type != .keyUp && owner.watchesRemoteInput { owner.noteRemoteInput(event, type: type) }
                 if !ours && (type == .keyDown || type == .flagsChanged) {
                     owner.spaceGate.note(type: type, code: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
                     // Modifier events carry the lock, also a change no key made. A Caps Lock press right after a lock set by
@@ -1061,6 +1096,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func updatePressAccess() {
         addedSources.refresh()
         appSourcesSettings.refresh()
+        syncSettings.refresh()
         let trusted = engine.accessibilityTrusted()
         // Switching needs the tap, so without Accessibility only the permission button and the gksdud tab can be used.
         for control: NSControl in [enabled, login, showInMenuBar, iconPicker, picker, advancedButton] + specialButtons { control.isEnabled = trusted }
@@ -1099,6 +1135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         backquoteSwitch.toolTip = trusted ? switchErrors[backquoteSwitch] : accessibilityHint
         universalControlSwitch.state = trusted && engine.universalControlCompat ? .on : .off
         universalControlSwitch.isEnabled = trusted
+        remoteCommandSwitch.state = trusted && engine.remoteCommand ? .on : .off
+        remoteCommandSwitch.isEnabled = trusted
+        remoteCommandSwitch.toolTip = trusted ? nil : accessibilityHint
         telegramEnterSwitch.state = trusted && engine.telegramEnterFix ? .on : .off
         telegramEnterSwitch.isEnabled = trusted
         universalControlSwitch.toolTip = trusted ? nil : accessibilityHint
@@ -1109,7 +1148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func toggleFeature(_ sender: NSButton) {
         let keys: [NSButton: String] = [longPressSwitch: "longPressCapsLock",
             preserveCapsSwitch: "preserveCapsLock", koreanCapsSwitch: "koreanCapsLock", escapeSwitch: "escapeToEnglish",
-            backquoteSwitch: "swapBackquote", universalControlSwitch: "universalControlCompat",
+            backquoteSwitch: "swapBackquote", universalControlSwitch: "universalControlCompat", remoteCommandSwitch: "remoteCommand",
             telegramEnterSwitch: "telegramEnter"]
         guard let key = keys[sender] else { return }
         cancelLongPress()
@@ -1160,9 +1199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // True when the Space belongs to a chosen combination and must reach neither apps nor system shortcuts.
     func handleSpaceCombo(_ event: CGEvent) -> Bool {
         guard event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Space) else { return false }
-        let own = sourceCombos
-        let decision = spaceGate.handle(down: event.type == .keyDown,
-            repeatKey: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, flags: event.flags, chosen: engine.chosenCombos + own.keys)
+        // The keyboard the Space came from has its own keys.
+        let sender = RemoteKeyboards.senderField.map { UInt64(bitPattern: event.getIntegerValueField($0)) }
+        // A keyboard left out keeps the sources' combinations too, as it does their single keys.
+        let chosen = engine.combos(sender: sender == 0 ? nil : sender)
+        let own = engine.keyboards.leftOut(sender: sender) ? [:] : sourceCombos(besides: chosen)
+        let decision = spaceGate.handle(down: event.type == .keyDown, repeatKey: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+            flags: event.flags, chosen: chosen + own.keys, guarded: engine.shiftSpaceGuard)
         if decision.switchNow, let id = spaceCombo(flags: event.flags).flatMap({ own[$0] }) {
             guard switchToKeySource(id, key: event) else { spaceGate.held = false; return false }
         } else if decision.switchNow {
@@ -1421,7 +1464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self?.telegramComposition.reset()
             self?.updateRemoteHold()
             if let self, let owner = self.sourceSwitchOwner, owner != self.frontmostPID() { self.cancelSourceSwitch() }
-            if let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.appSourceActivated(app) }
+            if let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.appSourceActivated(app); self?.remoteAppActivated(app) }
         })
         observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             // Keys held for a switch must not go on under the lock screen or after waking.
@@ -1656,6 +1699,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let badge = isKorean(source) || isEnglish(source) ? "" : sourceBadgeLabel(source.language, position: sourcePosition(source.id))
         indicator = (source, badge)
         showIndicator()
+        syncObserved(source)
     }
     // The current source as last read, and its badge text when it is neither Korean nor English.
     var indicator: (source: InputSourceIdentity, badge: String)?
@@ -1748,7 +1792,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     func selectLanguage(_ prefix: String) {
         appSourceFocus.cancel(); cancelSourceSwitch(discardKeys: true)
-        if let source = menuLanguageSource(prefix).flatMap({ Self.sourceForID($0.id) }) { rememberCapsBeforeSwitch(); _ = TISSelectInputSource(source) }
+        if let chosen = menuLanguageSource(prefix), let source = Self.sourceForID(chosen.id) {
+            rememberCapsBeforeSwitch(); syncAnnounce(chosen); _ = TISSelectInputSource(source)
+        }
         updateInputIndicator()
     }
     @objc func selectKorean() { selectLanguage("ko") }
@@ -1868,6 +1914,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if engine.active && !engine.accessibilityTrusted() { restoreNow(); return }
         if reactivateWhenTrusted && engine.accessibilityTrusted() { reactivateWhenTrusted = false; enabled.state = .on; toggleEnabled() }
         ensureKeyTap()
+        sync.update()
         if engine.active && !engine.paused && !engine.sessionAway() { inputSwitcher.wake(waiting: false) }
         do { try engine.repair(); if repairFailed { repairFailed = false; stickyError = "" } } catch { report(error); repairFailed = !(error is KeyboardError) }
         // This follows the session itself, as the unlock notice can come late. Not at once: right after unlocking, the lock
@@ -1883,7 +1930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let result = engine.keyboards.result
         status.stringValue = result.pending > 0 ? "키보드 설정을 다시 적용하고 있습니다."
             : !stickyError.isEmpty ? stickyError
-            : !engine.chosenCombos.isEmpty && !AXIsProcessTrusted() ? "조합 키를 쓰려면 접근성 권한을 허용하세요."
+            : engine.active && !engine.paused && spaceCombos.contains(where: engine.switches) && !AXIsProcessTrusted() ? "조합 키를 쓰려면 접근성 권한을 허용하세요."
             : engine.active && result.selected == 0 && !engine.mappedSources.isEmpty ? "적용할 키보드 연결 대기 중"
             : window.isVisible && login.state == .on && SMAppService.mainApp.status == .requiresApproval ? "시스템 설정 → 로그인 항목에서 \(BuildKind.appName)를 허용하세요." : ""
     }

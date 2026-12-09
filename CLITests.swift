@@ -8,7 +8,7 @@ func runCommandTests() {
     func change(_ name: String, _ keyboard: String? = nil, _ operation: CLI.Operation = .set, value: CLI.Value) -> CLI.Change {
         CLI.Change(address: CLI.Address(name: name, keyboard: keyboard), operation: operation, value: value)
     }
-    precondition(CLI.keyNames.count == hangulKeys.count && CLI.singleKeyNames.count == sources.count && CLI.targetNames == targets.map(\.name)
+    precondition(CLI.keyNames.count == hangulKeys.count && CLI.targetNames == targets.map(\.name)
         && CLI.switchTargetNames == switchTargets.map(\.name),
         "Every key and F-key has a name")
     precondition(parse([])?.command == .help(nil) && parse(["set", "--help"])?.command == .help(nil) && parse(["help", "settings"])?.command == .help("settings"))
@@ -33,7 +33,7 @@ func runCommandTests() {
     precondition(parse(["pause", "--no-alert"])?.options.alert == false && parse(["pause"])?.options.alert == true)
     precondition(parse(["pause"])?.command == .set([change("paused", value: .bool(true))]) && parse(["toggle", "escape"])?.command == .toggle([CLI.Address(name: "escape", keyboard: nil)]))
     for wrong in [["set"], ["set", "nope=on"], ["set", "active"], ["set", "active=maybe"], ["set", "active+=on"], ["toggle", "keys"], ["set", "keys="],
-                  ["set", "keyboard.x.keys=ctrl-space"], ["set", "keyboard..mode=on"], ["get", "keyboard."], ["status", "x"], ["frobnicate"], ["--nope"],
+                  ["set", "keyboard.x.keys=space"], ["set", "keyboard..mode=on"], ["get", "keyboard."], ["status", "x"], ["frobnicate"], ["--nope"],
                   ["set", "source.x.key=caps"], ["set", "source..enabled=on"], ["set", "source.x.key+=caps-lock"]] {
         precondition(parse(wrong) == nil, "A usage error: \(wrong)")
     }
@@ -70,10 +70,65 @@ func runCommandTests() {
         && delegate.backquoteSwitch.state == .on && run("toggle", "backquote").exit == CLI.Exit.ok && !engine.swapBackquote)
     precondition(run("get", "app-sources").text == "off" && run("set", "app-sources=on").exit == CLI.Exit.ok && delegate.appSourceRules.enabled
         && delegate.appSourcesSettings.enable.state == .on && run("toggle", "app-sources").exit == CLI.Exit.ok && !delegate.appSourceRules.enabled)
+    precondition(run("get", "shift-space-guard").text == "on" && run("set", "shift-space-guard=off").exit == CLI.Exit.ok && !engine.shiftSpaceGuard
+        && run("toggle", "shift-space-guard").exit == CLI.Exit.ok && engine.shiftSpaceGuard, "The Shift + Space guard is on until turned off")
     precondition(run("get", "universal-control").text == "off" && run("set", "universal-control=on").exit == CLI.Exit.ok && engine.universalControlCompat
         && delegate.universalControlSwitch.state == .on && run("toggle", "universal-control").exit == CLI.Exit.ok && !engine.universalControlCompat)
     precondition(run("get", "telegram-enter").text == "off" && run("set", "telegram-enter=on").exit == CLI.Exit.ok && engine.telegramEnterFix
         && delegate.telegramEnterSwitch.state == .on && run("toggle", "telegram-enter").exit == CLI.Exit.ok && !engine.telegramEnterFix)
+    precondition(run("get", "remote-command").text == "off" && run("set", "remote-command=on").exit == CLI.Exit.ok && engine.remoteCommand
+        && delegate.remoteCommandSwitch.state == .on && run("toggle", "remote-command").exit == CLI.Exit.ok && !engine.remoteCommand)
+    precondition(run("get", "sync").text == "off" && run("set", "sync=remote").exit == CLI.Exit.ok && engine.syncMode == .remote
+        && delegate.syncSettings.mode.indexOfSelectedItem == 1)
+    precondition(run("set", "sync=sometimes").exit != CLI.Exit.ok && run("set", "sync=off").exit == CLI.Exit.ok && engine.syncMode == .off)
+    // The apps that type on another machine, by bundle ID: one to add is found by its ID or path, one listed also by its name.
+    delegate.findApp = { ["com.example.remote", "/Applications/Remote.app"].contains($0) ? RemoteApp(bundleID: "com.example.remote", name: "Remote")
+        : $0 == "tv.parsec.www" ? RemoteApps.initial[0] : $0 == "own" ? RemoteApp(bundleID: universalControlID, name: "Universal Control") : nil }
+    precondition(run("get", "remote-apps").text == "tv.parsec.www" && run("set", "remote-apps+=/Applications/Remote.app").exit == CLI.Exit.ok
+        && delegate.remoteApps.list == [RemoteApps.initial[0], RemoteApp(bundleID: "com.example.remote", name: "Remote")]
+        && run("get", "remote-apps").text == "com.example.remote,tv.parsec.www")
+    precondition(run("set", "remote-apps+=com.example.remote").exit == CLI.Exit.ok && delegate.remoteApps.list.count == 2, "Each app once")
+    precondition(run("set", "remote-apps-=parsec").exit == CLI.Exit.ok && delegate.remoteApps.list.map(\.bundleID) == ["com.example.remote"])
+    precondition(run("set", "remote-apps+=nothing.here").exit == CLI.Exit.usage && run("set", "remote-apps-=tv.parsec.www").exit == CLI.Exit.usage
+        && run("set", "remote-apps+=own").exit == CLI.Exit.usage && delegate.remoteApps.list.count == 1, "Not found, not listed, not an app to list")
+    precondition(run("set", "remote-apps=tv.parsec.www").exit == CLI.Exit.ok && delegate.remoteApps.list == RemoteApps.initial
+        && run("set", "remote-apps-=tv.parsec.www").exit == CLI.Exit.ok && delegate.remoteApps.list.isEmpty && run("get", "remote-apps").text == "", "Emptied, it stays empty")
+    precondition(run("set", "remote-apps+=tv.parsec.www").exit == CLI.Exit.ok && delegate.remoteApps.list == RemoteApps.initial)
+    _ = run("set", "remote-apps-=parsec", "remote-apps+=parsec")
+    precondition(delegate.remoteApps.list == RemoteApps.initial, "Taken off and put back in one command, it keeps its name")
+    precondition(RemoteApps.find("/System/Library/Frameworks/AppKit.framework") == nil && RemoteApps.find("/System/Applications/Calculator.app")?.bundleID == "com.apple.calculator",
+                 "A bundle that is no app is not listed")
+    // The devices to sync with: looking for them, asking one found, accepting one that asks, removing one.
+    delegate.sync.deliver = { _, _ in }
+    precondition(run("devices").text == "기기가 없습니다." && run("pair").exit == CLI.Exit.failed && !delegate.sync.pairing, "Sync is off")
+    precondition(run("set", "sync=always").exit == CLI.Exit.ok && run("pair").exit == CLI.Exit.ok && delegate.sync.pairing && delegate.sync.pairingEnds != nil)
+    reply = run("pair", "nothing")
+    precondition(reply.exit == CLI.Exit.failed && reply.json["searching"] as? Bool == true, "The tool asks again while the others may not have answered")
+    let place = SyncLink.resolve("192.0.2.9")[0], spot = SyncLink.resolve("192.0.2.8")[0]
+    delegate.sync.candidatesForTests([place, spot])
+    delegate.sync.take(.offer(SyncOffer(id: "AAAA1111-0000", name: "Other Mac", hosts: ["192.0.2.9"], token: "token").text), from: place)
+    reply = run("devices")
+    precondition((reply.json["devices"] as? [[String: Any]])?.first?["state"] as? String == "found" && reply.json["pairing"] as? Bool == true)
+    reply = run("pair", "other")
+    precondition(reply.exit == CLI.Exit.ok && (reply.json["device"] as? [String: Any])?["state"] as? String == "waiting" && delegate.sync.joining["AAAA1111-0000"] != nil)
+    precondition(run("pair", "aaaa1111").exit == CLI.Exit.ok && delegate.sync.joining.count == 1, "Asked already")
+    var handed: String?
+    delegate.sync.deliver = { packet, _ in if case .offer(let text) = packet { handed = SyncOffer(text: text)?.token } }
+    delegate.sync.take(.probe, from: spot)
+    delegate.sync.deliver = { _, _ in }
+    delegate.sync.take(.message(SyncMessage(device: "BBBB2222-0000", name: "Asking Mac", clock: 1, state: nil, fresh: false, session: false, join: ["192.0.2.8"], half: SyncCipher.half().text),
+                                key: SyncCipher.invitation(handed ?? "")), from: spot)
+    precondition(((run("devices").json["devices"] as? [[String: Any]]) ?? []).map { $0["state"] as? String } == ["request", "waiting"])
+    precondition(run("pair", "mac").exit == CLI.Exit.usage, "A part of two names")
+    reply = run("pair", "asking")
+    precondition(reply.exit == CLI.Exit.ok && (reply.json["device"] as? [String: Any])?["state"] as? String == "pairing" && delegate.sync.settling["BBBB2222-0000"] != nil)
+    precondition(run("unpair", "nothing").exit == CLI.Exit.failed && run("unpair").exit == CLI.Exit.usage)
+    precondition(run("unpair", "").exit == CLI.Exit.usage && run("pair", " ").exit == CLI.Exit.usage && delegate.sync.joining.count == 1, "No name is no machine")
+    precondition(run("unpair", "other").exit == CLI.Exit.ok && delegate.sync.joining.isEmpty && run("unpair", "BBBB2222").exit == CLI.Exit.ok && delegate.sync.settling.isEmpty)
+    precondition(run("unpair", "other").exit == CLI.Exit.failed, "One found is not one to remove")
+    delegate.sync.pairing = false
+    precondition(run("set", "sync=off").exit == CLI.Exit.ok && engine.defaults.object(forKey: "sync.left") != nil)
+    engine.defaults.removeObject(forKey: "sync.left")
     precondition(run("get", "icon-case").text == "off" && run("set", "icon-case=on").exit == CLI.Exit.ok && delegate.showsIconCase
         && delegate.iconCaseSwitch.state == .on && run("toggle", "icon-case").exit == CLI.Exit.ok && !delegate.showsIconCase)
     precondition(run("set", "menubar=off").exit == CLI.Exit.ok && run("set", "icon-case=on").exit == CLI.Exit.failed
@@ -121,6 +176,8 @@ func runCommandTests() {
     precondition(reply.exit == CLI.Exit.ok && engine.keyboards.known[one.identity.key]?.mode == .off && engine.keyboards.known[two.identity.key]?.mode == .default)
     precondition(run("set", "keyboard.\(two.identity.key.prefix(6)).keys=right-option").exit == CLI.Exit.ok
         && engine.keyboards.known[two.identity.key]?.sources == [sources[1]], "By ID prefix")
+    precondition(run("set", "keyboard.Two.keys+=shift-space").exit == CLI.Exit.ok && engine.keyboards.known[two.identity.key]?.sources == [sources[1], spaceCombos[3]]
+        && run("set", "keyboard.Two.keys-=shift-space").exit == CLI.Exit.ok, "A keyboard's keys take combinations")
     precondition(run("get", "keyboard.*.mode").text.components(separatedBy: "\n").count == 2 && run("get", "keyboard.Two.keys").text == "right-option")
     precondition(run("set", "keyboard.Keyboard.mode=on").exit == CLI.Exit.usage, "A part of two names is ambiguous")
     precondition(run("set", "keyboard.*.keys=default", "keyboard.*.mode=default").exit == CLI.Exit.ok
