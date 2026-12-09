@@ -6,8 +6,8 @@ struct LabFeature: Equatable {
     let key: String
     let title: String
     let hint: String
-    static let telegramEnter = LabFeature(key: "telegramEnter", title: "텔레그램 Enter 전송 보정",
-                                          hint: "한글 조합 중 Enter를 누르면 줄이 바뀌지 않고 바로 전송합니다.")
+    static let telegramEnter = LabFeature(key: "telegramEnter", title: "텔레그램 한글 조합중 Enter 보정",
+                                          hint: "한글 조합 중 Enter를 누르면 전송되지 않고 줄바꿈되는 문제를 개선합니다.")
     static let all = [telegramEnter]
 }
 

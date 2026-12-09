@@ -127,7 +127,7 @@ gksdud unpair mini        # 페어링 해제
 | `remote-command` | `on`, `off` | Parsec ⌘ 호환 모드 |
 | `sync` | `off`, `remote`, `always` | Tailscale로 동기화 (끔, 원격 조작 중, 항상) |
 | `remote-apps` | `<앱>,...` | Tailscale로 동기화 → 원격 프로그램 목록 |
-| `telegram-enter` | `on`, `off` | 실험실 → 텔레그램 Enter 전송 보정 |
+| `telegram-enter` | `on`, `off` | 실험실 → 텔레그램 한글 조합중 Enter 보정 |
 | `update-channel` | `stable`, `prerelease`, `canary` | gksdud 탭 → 업데이트 채널 |
 | `keyboard.<키보드>.mode` | `on`, `default`, `off` | 고급 설정 → 키보드별 적용 |
 | `keyboard.<키보드>.keys` | `<키>,...`, `default` | 고급 설정 → 키보드별 한영 키 |

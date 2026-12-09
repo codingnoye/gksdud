@@ -189,6 +189,7 @@ extension AppDelegate {
         separator(in: extras)
         heading("실험실", in: extras)
         labSettings.install(in: extras)
+        hint("실험적인 기능을 사용해볼 수 있습니다.", in: extras, indent: 0)
         separator(in: extras)
         // Installing needs no Accessibility, so this section never dims.
         heading("CLI", in: extras, dims: false)
