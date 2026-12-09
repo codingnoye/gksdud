@@ -136,6 +136,7 @@ extension AppDelegate {
         case "remote-command": return .bool(engine.remoteCommand)
         case "sync": return .text(engine.syncMode.rawValue)
         case "remote-apps": return .list(remoteApps.list.map(\.bundleID).sorted())
+        case "telegram-enter": return .bool(engine.telegramEnter)
         case "added-sources": return .bool(engine.addedSourcesEnabled)
         case "app-sources": return .bool(appSourceRules.enabled)
         case "cycle": return .list(cycleOrder)
@@ -314,6 +315,9 @@ extension AppDelegate {
             for app in apps.list where !wanted.contains(app.bundleID) { apps.remove(app.bundleID) }
             for id in wanted where !apps.list.contains(where: { $0.bundleID == id }) { apps.add(RemoteApp(bundleID: id, name: foundAppNames[id] ?? id)) }
             remoteAppsSettings.refresh()
+        case "telegram-enter":
+            guard trusted else { return accessibilityHint }
+            setLab(.telegramEnter, on: on)
         case "icon":
             guard iconPicker.isEnabled, let index = text.flatMap({ CLI.iconNames.firstIndex(of: $0) }) else { return accessibilityHint }
             iconPicker.selectItem(at: index); changeIconStyle()

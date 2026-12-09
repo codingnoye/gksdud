@@ -862,6 +862,18 @@ func renderKeyboardUI(to directory: String) throws {
         appSettings.window.appearance = NSAppearance(named: appearance)
         try save(appSettings.window.contentView!, "app-sources-\(name).png")
     }
+    // 실험실: a row a feature, its checkbox saving the setting.
+    let labs = delegate.labSettings
+    labs.refresh()
+    let labSwitch = descendants(labs.table.view(atColumn: 0, row: 0, makeIfNecessary: true)!).compactMap { $0 as? NSButton }.first!
+    precondition(labs.edit.isEnabled && labSwitch.state == .off)
+    labSwitch.performClick(nil)
+    precondition(engine.telegramEnter, "The checkbox saves the setting")
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        labs.window.appearance = NSAppearance(named: appearance)
+        try save(labs.window.contentView!, "labs-\(name).png")
+    }
+    delegate.setLab(.telegramEnter, on: false)
     // With the sources managed, the ones left on: Japanese is back, English turned off is not offered.
     defaults.set(true, forKey: "addedSources"); engine.disabledSources = [abc.id]
     delegate.addedSources.refresh(force: true)
@@ -1611,7 +1623,7 @@ func runPermissionTests() {
     delegate.buildWindow()
     delegate.updatePressAccess()
     let settings: [NSControl] = [delegate.enabled, delegate.login, delegate.showInMenuBar, delegate.iconPicker, delegate.iconCaseSwitch, delegate.picker,
-                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.remoteCommandSwitch, delegate.syncSettings.mode, delegate.addedSources.enable, delegate.appSourcesSettings.enable] + delegate.specialButtons
+                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.remoteCommandSwitch, delegate.syncSettings.mode, delegate.addedSources.enable, delegate.appSourcesSettings.enable, delegate.labSettings.edit] + delegate.specialButtons
     precondition(settings.allSatisfy { !$0.isEnabled } && delegate.pressAccess.isEnabled, "Only the permission button is left")
     precondition(delegate.settingLabels.allSatisfy { $0.label.textColor == .disabledControlTextColor }, "Titles and hints dim too")
     delegate.picker.show([sources[0], sources[1]])

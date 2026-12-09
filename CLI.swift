@@ -57,6 +57,7 @@ enum CLI {
         Setting(name: "remote-command", kind: .bool, title: "Parsec ⌘ 호환 모드"),
         Setting(name: "sync", kind: .choice(syncNames), title: "Tailscale로 입력 소스 동기화 (끔, 원격 조작 중, 항상)"),
         Setting(name: "remote-apps", kind: .apps, title: "원격 프로그램 목록 (원격 조작 중 동기화할 앱)"),
+        Setting(name: "telegram-enter", kind: .bool, title: "텔레그램 한글 조합중 Enter 보정 (실험실)"),
         Setting(name: "update-channel", kind: .choice(channelNames), title: "업데이트 채널 (정식 릴리즈, 프리릴리즈, 카나리아)"),
     ]
     // keyboard.<keyboard>.mode and keyboard.<keyboard>.keys.

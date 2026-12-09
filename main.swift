@@ -171,6 +171,7 @@ final class Engine {
     // Command alone from a remote desktop keyboard is the Korean/English key.
     var remoteCommand: Bool { defaults.bool(forKey: "remoteCommand") }
     var syncMode: SyncMode { defaults.string(forKey: "sync").flatMap(SyncMode.init) ?? .off }
+    var telegramEnter: Bool { defaults.bool(forKey: "telegramEnter") }
     // A Caps Lock chosen as a Korean/English key reaches macOS as the reserved F-key, never as Caps Lock; so does a source's key.
     // `fallback` checks default keys before they are saved.
     func capsLockSwitches(_ fallback: [UInt64]? = nil) -> Bool {
@@ -823,6 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var appSourceFocus = AppSourceFocus()
     lazy var appSourcesSettings = AppSourcesSettings(owner: self)
+    lazy var labSettings = LabSettings(owner: self)
     lazy var sync = Sync(owner: self)
     lazy var syncSettings = SyncSettings(owner: self)
     lazy var remoteAppsSettings = RemoteAppsSettings(owner: self)
@@ -886,6 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var runAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
     var capsConfirmationTimer: DispatchWorkItem?
     var englishCaps = EnglishCapsState()
+    var telegramComposition = TelegramEnter()
     var remoteKeyboards = RemoteKeyboards()
     // When the tap last saw the Korean/English key go down; a long press it never saw went to another Mac.
     var tapTargetDown: TimeInterval?
@@ -947,6 +950,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         releaseHeldKeys()
         keyTapSource = nil; keyTap = nil; pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate()
         sourceKeyGate.held.removeAll(); observedCaps = nil; backquote.reset(); loneCommand = LoneCommandGate(); remoteControlled = false
+        telegramComposition.reset()
     }
     func ensureKeyTap() {
         defer { updateRemoteHold() }
@@ -974,7 +978,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 // Keys this app posts again, such as ones held while a switch landed, act only once.
                 let ours = event.getIntegerValueField(.eventSourceUserData) == owner.nativePulseMarker
                 if !ours && owner.sourceDiscardedKeys.consumes(event) { return nil }
-                if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { owner.sourceMouseDown() }
+                if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { owner.sourceMouseDown(); owner.telegramComposition.reset() }
                 if !ours && type != .keyUp && owner.watchesRemoteInput { owner.noteRemoteInput(event, type: type) }
                 if !ours && (type == .keyDown || type == .flagsChanged) {
                     owner.spaceGate.note(type: type, code: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
@@ -1023,6 +1027,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     return decision.consume ? nil : Unmanaged.passUnretained(event)
                 }
                 if owner.passesNatively(event, code: code, down: type == .keyDown, repeated: repeated) { return Unmanaged.passUnretained(event) }
+                // In Telegram, Return with a Hangul composition open goes again after arrows that commit it (Labs.swift).
+                if owner.engine.active && type == .keyDown && owner.engine.telegramEnter
+                    && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TelegramEnter.bundleID,
+                   let pulse = owner.telegramComposition.handle(event, korean: owner.currentLanguage.hasPrefix("ko"), marker: owner.nativePulseMarker) {
+                    for stroke in pulse { stroke.post(tap: .cghidEventTap) }
+                    return nil
+                }
                 if owner.engine.active && type == .keyDown && !repeated && code == Int64(owner.engine.target.keyCode) {
                     owner.tapTargetDown = ProcessInfo.processInfo.systemUptime
                     owner.rememberCapsBeforeSwitch(event)
@@ -1069,6 +1080,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func updatePressAccess() {
         addedSources.refresh()
         appSourcesSettings.refresh()
+        labSettings.refresh()
         syncSettings.refresh()
         let trusted = engine.accessibilityTrusted()
         // Switching needs the tap, so without Accessibility only the permission button and the gksdud tab can be used.
@@ -1430,6 +1442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         appSourceFocus.begin(frontmostPID())
         observers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notice in
             self?.optionInput.cancel(focusChanged: true)
+            self?.telegramComposition.reset()
             self?.updateRemoteHold()
             if let self, let owner = self.sourceSwitchOwner, owner != self.frontmostPID() { self.cancelSourceSwitch() }
             if let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.appSourceActivated(app); self?.remoteAppActivated(app) }
@@ -1636,6 +1649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             guard let self else { return }
             let id = self.currentSource?.id
+            self.telegramComposition.reset()
             if let id { self.sourceHistory.note(id) }
             self.observeSourceArrival(id)
             let added = self.addedSourcesActive
@@ -1858,7 +1872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         do { try engine.restore(); lastError = ""; stickyError = ""; repairFailed = false; refreshStatus() } catch { report(error) }
         resetSelection(); syncCapsPreservation(); updatePressAccess(); refreshKeyboardState()
     }
-    func recover() { appSourceFocus.cancel(); cancelSourceSwitch(); sourceCache = nil; engine.nextFailure.clear(); engine.followedNext = nil; observedCaps = nil; optionInput.cancel(); if capsRestoreTasks.isEmpty { englishCaps.switching = false }; cancelLongPress(); longPress = LongPressState(); pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate(); sourceKeyGate.held.removeAll(); for delay in [0.5, 2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.repair() } } }
+    func recover() { appSourceFocus.cancel(); cancelSourceSwitch(); sourceCache = nil; engine.nextFailure.clear(); engine.followedNext = nil; observedCaps = nil; optionInput.cancel(); if capsRestoreTasks.isEmpty { englishCaps.switching = false }; cancelLongPress(); longPress = LongPressState(); telegramComposition.reset(); pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate(); sourceKeyGate.held.removeAll(); for delay in [0.5, 2.0, 5.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.repair() } } }
     // The tap does not see Caps Lock on another user's login window, and leaves it alone on the lock screen. Coming back
     // with English (or Korean showing the English case) selected, the lock as left there is the English case. A restore on
     // its way finishes first: unlocking can land in Korean while its input method turns the lock off.
