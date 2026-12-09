@@ -187,9 +187,8 @@ extension AppDelegate {
         heading("앱 포커스 시 입력 소스 전환", in: extras)
         appSourcesSettings.install(in: extras)
         separator(in: extras)
-        telegramEnterSwitch.target = self; telegramEnterSwitch.action = #selector(toggleFeature(_:))
-        extras.addArrangedSubview(telegramEnterSwitch)
-        hint("텔레그램에서 한글 조합 중 Enter를 누르면 전송되지 않고 줄이 바뀌는 문제를 방지합니다. 텔레그램에만 적용됩니다.", in: extras)
+        heading("실험실", in: extras)
+        labSettings.install(in: extras)
         separator(in: extras)
         // Installing needs no Accessibility, so this section never dims.
         heading("CLI", in: extras, dims: false)
