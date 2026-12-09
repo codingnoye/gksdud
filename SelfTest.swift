@@ -40,6 +40,7 @@ func runSelfTest() {
     runLabTests()
     runUniversalControlTests()
     runRemoteTests()
+    runPermissionGuideTests()
     runSyncTests()
     runKeyboardTests()
     runRightControlTests()
