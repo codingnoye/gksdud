@@ -26,6 +26,10 @@ on:
         description: What users must know before installing, confirmed in the app before an update (optional)
         required: false
         type: string
+      release_misc:
+        description: Other notes for the release page, such as thanks to contributors (optional)
+        required: false
+        type: string
       make_latest:
         description: Mark as GitHub's latest release; apps up to 1.7.1 update only to the latest
         required: false
@@ -267,6 +271,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SUMMARY: ${{ inputs.release_summary }}
           RELEASE_WARNING: ${{ inputs.release_warning }}
+          RELEASE_MISC: ${{ inputs.release_misc }}
           MAKE_LATEST: ${{ inputs.make_latest }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: ruby scripts/publish-release.rb "$GITHUB_REPOSITORY" "$RELEASE_TAG"
