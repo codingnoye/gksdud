@@ -11,6 +11,8 @@ abort 'Release summary is required' if summary.empty?
 # The app asks users to confirm a warning before an update installs its version.
 warning = ENV.fetch('RELEASE_WARNING', '').strip
 summary += "\n\n### 경고\n\n#{warning}" unless warning.empty?
+# Thanks to contributors and other notes, shown on GitHub but not in the app; the section goes when there is none.
+misc = ENV.fetch('RELEASE_MISC', '').strip
 # Apps up to 1.7.1 only take the latest release, which stays on the bridge release while a newer one is not marked.
 latest = ENV.fetch('MAKE_LATEST', 'true') == 'false' ? '--latest=false' : '--latest'
 
@@ -33,6 +35,10 @@ if release.fetch('isDraft')
   notes = File.read(File.expand_path('../.github/RELEASE_NOTES.md', __dir__))
   marker = '<!-- 게시 전 이 버전의 사용자용 변경 요약을 짧게 작성하세요. 앱이 이 구역을 표시합니다. -->'
   abort 'Expected one release summary placeholder' unless notes.scan(marker).length == 1
+  misc_marker = '<!-- 기여해 주신 분들(병합한 PR, 관련 이슈와 참고한 PR의 작성자) 등 그 밖의 내용. 비우면 이 구역을 지웁니다. -->'
+  misc_section = "### 기타\n\n#{misc_marker}\n\n"
+  abort 'Expected one other notes placeholder' unless notes.scan(misc_section).length == 1
+  notes = notes.sub(misc_section) { misc.empty? ? '' : "### 기타\n\n#{misc}\n\n" }
   Tempfile.create(['gksdud-release-notes-', '.md']) do |file|
     file.write(notes.sub(marker) { summary })
     file.flush
