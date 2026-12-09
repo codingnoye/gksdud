@@ -915,6 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // Tests take a command's errors here instead of a window.
     var presentCommandErrors: (([String]) -> Void)?
     var returningFromPermissionSettings = false
+    let permissionGuide = PermissionGuide()
     // The permission of the self-signed build was removed: ask for it again, on every launch until it is given, and then turn
     // back on the activation that turning off without it undid. Kept until then, as the app can quit first.
     var askForPermission = false
@@ -1394,6 +1395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         // Let the system prompt offer Settings; do not open it before the user chooses.
         _ = AXIsProcessTrustedWithOptions(options)
+        permissionGuide.start()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let mainMenu = NSMenu()
