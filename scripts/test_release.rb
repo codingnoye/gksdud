@@ -316,7 +316,7 @@ class ReleaseTests < Minitest::Test
     triggers = workflow.fetch('on') { workflow.fetch(true) }
     ignored = triggers.fetch('push').fetch('paths-ignore')
     assert(%w[README.md docs/cli.md tests/README.md].all? { |path| ignored.any? { |glob| File.fnmatch?(glob.sub('**.', '**/*.'), path, File::FNM_PATHNAME) || File.fnmatch?(glob, path) } })
-    refute(%w[main.swift build.sh .github/workflows/release.yml].any? { |path| ignored.any? { |glob| File.fnmatch?(glob, path, File::FNM_PATHNAME) } })
+    refute(%w[Sources/App/main.swift build.sh .github/workflows/release.yml].any? { |path| ignored.any? { |glob| File.fnmatch?(glob, path, File::FNM_PATHNAME) } })
     steps = workflow_steps
     tests = steps.index { |step| step['name'] == 'Test release scripts' }
     assert tests && tests < steps.index { |step| step['name'] == 'Create tag for the verified source' }
