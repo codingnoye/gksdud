@@ -365,4 +365,167 @@ extension AppDelegate {
             updateStatus.stringValue = "마지막 확인 \(DateFormatter.localizedString(from: date, dateStyle: .short, timeStyle: .short))"
         } else { updateStatus.stringValue = "" }
     }
+    func updatePressAccess() {
+        addedSources.refresh()
+        appSourcesSettings.refresh()
+        labSettings.refresh()
+        syncSettings.refresh()
+        let trusted = engine.accessibilityTrusted()
+        // Switching needs the tap, so without Accessibility only the permission button and the gksdud tab can be used.
+        for control: NSControl in [enabled, login, showInMenuBar, iconPicker, picker, advancedButton] + specialButtons { control.isEnabled = trusted }
+        // Only this app's icon can replace the Mac input menu.
+        replaceInputMenu.state = engine.replacesInputMenu ? .on : .off
+        replaceInputMenu.isEnabled = trusted && showInMenuBar.state == .on
+        iconCaseSwitch.state = engine.defaults.bool(forKey: "iconCase") ? .on : .off
+        iconCaseSwitch.isEnabled = trusted && showInMenuBar.state == .on
+        updateBadgeSwitch.state = showsUpdateBadge ? .on : .off
+        // The arrow shows without Accessibility too, so it can be turned off without it.
+        updateBadgeSwitch.isEnabled = showInMenuBar.state == .on
+        for preview in [koreanPreview, englishPreview] { preview.contentTintColor = trusted ? .labelColor : .disabledControlTextColor }
+        for (label, color) in settingLabels { label.textColor = trusted ? color : .disabledControlTextColor }
+        let ready = keyTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
+        pressAccess.title = trusted ? "권한 허용 완료" : "접근성 권한 허용"
+        pressAccess.isEnabled = !trusted
+        pressAccessRequired.isHidden = trusted
+        longPressSwitch.state = trusted && engine.longPressCapsLock ? .on : .off
+        longPressSwitch.isEnabled = trusted
+        preserveCapsSwitch.state = trusted && engine.preserveCapsLock ? .on : .off
+        preserveCapsSwitch.isEnabled = trusted
+        preserveCapsSwitch.toolTip = switchErrors[preserveCapsSwitch] ?? "영어의 대소문자 상태를 기억해 한글에서 영어로 돌아올 때 복원합니다. 길게 누르기와 별도로 설정할 수 있습니다."
+        longPressSwitch.toolTip = !trusted ? accessibilityHint : switchErrors[longPressSwitch] ?? "선택한 한영 키를 0.5초 누르면 영어로 전환하고 Caps Lock을 켜거나 끕니다."
+        // Caps Lock used as a Korean/English key cannot also turn on uppercase; choosing it turns this off after a warning.
+        // It changes the case that preservation keeps, so it works only with preservation.
+        let capsTaken = engine.capsLockSwitches()
+        koreanCapsSwitch.state = trusted && engine.koreanCapsLock ? .on : .off
+        koreanCapsSwitch.isEnabled = trusted && engine.preserveCapsLock && !capsTaken
+        koreanCapsSwitch.toolTip = !trusted ? accessibilityHint : capsTaken ? "Caps Lock을 한영 키로 사용하는 동안은 쓸 수 없습니다."
+            : !engine.preserveCapsLock ? "대소문자 보존을 켜야 쓸 수 있습니다." : "2벌식에서 한영 전환 없이, 영어로 돌아왔을 때의 대소문자를 바꿉니다."
+        escapeSwitch.state = trusted && engine.escapeToEnglish ? .on : .off
+        escapeSwitch.isEnabled = trusted
+        escapeSwitch.toolTip = trusted ? switchErrors[escapeSwitch] : accessibilityHint
+        backquoteSwitch.state = trusted && engine.swapBackquote ? .on : .off
+        backquoteSwitch.isEnabled = trusted
+        backquoteSwitch.toolTip = trusted ? switchErrors[backquoteSwitch] : accessibilityHint
+        universalControlSwitch.state = trusted && engine.universalControlCompat ? .on : .off
+        universalControlSwitch.isEnabled = trusted
+        remoteCommandSwitch.state = trusted && engine.remoteCommand ? .on : .off
+        remoteCommandSwitch.isEnabled = trusted
+        remoteCommandSwitch.toolTip = trusted ? nil : accessibilityHint
+        universalControlSwitch.toolTip = trusted ? nil : accessibilityHint
+        pressAccess.toolTip = trusted && engine.active && !ready ? "권한 반영을 기다리는 중입니다. 계속 전환되지 않으면 앱을 다시 실행하세요."
+            : "키를 누르는 순간 전환하려면 접근성 권한이 필요합니다."
+    }
+    // Each checkbox saves its own preference; the tap starts or stops with them.
+    @objc func toggleFeature(_ sender: NSButton) {
+        let keys: [NSButton: String] = [longPressSwitch: "longPressCapsLock",
+            preserveCapsSwitch: "preserveCapsLock", koreanCapsSwitch: "koreanCapsLock", escapeSwitch: "escapeToEnglish",
+            backquoteSwitch: "swapBackquote", universalControlSwitch: "universalControlCompat", remoteCommandSwitch: "remoteCommand"]
+        guard let key = keys[sender] else { return }
+        cancelLongPress()
+        switchErrors[sender] = nil
+        let koreanCaps = koreanCapsActive
+        engine.defaults.set(sender.state == .on, forKey: key)
+        if sender === preserveCapsSwitch { turnOffUnusedKoreanCaps() }
+        ensureKeyTap()
+        if koreanCaps { releaseKoreanCaps() }
+    }
+    // Caps Lock in Korean works only with preservation, so it goes off with it; left on, it would still warn when Caps Lock
+    // becomes a Korean/English key or a source's key.
+    func turnOffUnusedKoreanCaps() {
+        if !engine.preserveCapsLock { engine.defaults.set(false, forKey: "koreanCapsLock") }
+    }
+    @objc func showKeyboardSettings() {
+        repair()
+        if keyboardSettings == nil {
+            keyboardSettings = KeyboardSettingsController(engine: engine, targetPicker: targetPicker, sourcesChanged: { [weak self] keys in
+                self?.picker.show(keys); self?.selectionChanged()
+            }, confirm: { [weak self] keyboards in self?.confirmKeyboardChange(keyboards) ?? true }) { [weak self] in self?.repair() }
+        }
+        keyboardSettings?.show(on: window)
+    }
+    // The keyboard sheet saves a change before this check and undoes it on false.
+    func confirmKeyboardChange(_ keyboards: Set<String>) -> Bool {
+        guard confirmCapsLockKey(engine.capsLockSwitches()), confirmSourceKeys(),
+              !engine.active || confirmMapping(engine.defaultSources, target: engine.target, only: keyboards) else { return false }
+        releaseKoreanCapsLock(); releaseSourceKeys()
+        return true
+    }
+    func refreshKeyboardState() {
+        let warning = engine.keyboards.warning
+        keyboardWarning.stringValue = warning ?? ""
+        keyboardWarning.toolTip = engine.keyboards.warningDetails
+        keyboardWarningRow.isHidden = warning == nil
+        warningBadge.isHidden = warning == nil
+        enabled.toolTip = warning
+        keyboardSettings?.refresh()
+        updateInputIndicator()
+    }
+    @objc func toggleHidden() {
+        engine.defaults.set(showInMenuBar.state == .off, forKey: "hidden")
+        updateMenu(); updatePressAccess(); updateInputIndicator()
+        if engine.active { do { try engine.updateSystemInputMenu() } catch { report(error) } }
+    }
+    @objc func toggleReplaceInputMenu() {
+        engine.defaults.set(replaceInputMenu.state == .on, forKey: "replaceInputMenu")
+        if engine.active { do { try engine.updateSystemInputMenu() } catch { report(error) } }
+    }
+    @objc func toggleLogin() {
+        do {
+            if login.state == .on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            stickyError = ""; refreshStatus()
+        } catch { login.state = SMAppService.mainApp.status == .enabled ? .on : .off; report(error) }
+    }
+    func resetSelection() {
+        picker.show(engine.defaultSources)
+        targetPicker.selectItem(withTitle: engine.target.name)
+        enabled.state = engine.active ? .on : .off
+    }
+    @objc func toggleEnabled() {
+        guard !engine.isUpdatingSettings else { resetSelection(); return }
+        if enabled.state == .on { engine.paused = false; applyNow() }
+        else { restoreNow() }
+    }
+    @objc func selectionChanged() {
+        guard !engine.isUpdatingSettings else { resetSelection(); return }
+        cancelLongPress()
+        guard confirmCapsLockKey(engine.capsLockSwitches(picker.selection)), confirmSourceKeys(picker.selection) else { resetSelection(); return }
+        if enabled.state == .on { applyNow() }
+        else {
+            if let keys = picker.selection { engine.defaultSources = keys }
+            engine.defaults.set(switchTargets[targetPicker.indexOfSelectedItem].name, forKey: "target")
+        }
+        releaseKoreanCapsLock(); releaseSourceKeys()
+    }
+    // False keeps the old keys.
+    func confirmCapsLockKey(_ taken: Bool, as role: String = "한영 키") -> Bool {
+        // The saved choice: the keyboard sheet asks after saving the new keys, which already pause it.
+        guard taken, engine.defaults.bool(forKey: "koreanCapsLock") else { return true }
+        let alert = NSAlert(); alert.messageText = "Caps Lock을 \(role)로 사용합니다."
+        alert.informativeText = "'\(koreanCapsSwitch.title)' 기능이 꺼집니다."
+        alert.addButton(withTitle: "변경"); alert.addButton(withTitle: "취소")
+        return runAlert(alert) == .alertFirstButtonReturn
+    }
+    // Caps Lock in Korean goes off only once Caps Lock is saved as a Korean/English key, so a later warning that
+    // cancels the change keeps it.
+    func releaseKoreanCapsLock() {
+        if engine.defaults.bool(forKey: "koreanCapsLock") && engine.capsLockSwitches() {
+            engine.defaults.set(false, forKey: "koreanCapsLock")
+            releaseKoreanCaps()
+        }
+        updatePressAccess()
+    }
+    func confirmMapping(_ keys: [UInt64], target: TargetKey, only keyboards: Set<String>? = nil) -> Bool {
+        if engine.targetInUse(keys, target: target, only: keyboards) {
+            let alert = NSAlert(); alert.messageText = "\(target.name)은 다른 키 매핑에서 사용 중입니다."
+            alert.informativeText = "다른 앱과 충돌할 수 있습니다. 대상 키를 바꿔주세요."
+            _ = runAlert(alert); return false
+        }
+        if let key = engine.conflict(keys, target: target, only: keyboards) {
+            let alert = NSAlert(); alert.messageText = "\(sourceName(key))에 다른 매핑이 있습니다."
+            alert.informativeText = "선택한 키를 한영 전환 전용으로 바꿉니다. 다른 앱에서도 이 키의 재매핑을 꺼주세요. 기존 매핑은 해제 시 복원됩니다."
+            alert.addButton(withTitle: "변경"); alert.addButton(withTitle: "취소")
+            return runAlert(alert) == .alertFirstButtonReturn
+        }
+        return true
+    }
 }

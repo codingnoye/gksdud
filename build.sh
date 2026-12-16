@@ -70,14 +70,17 @@ sign() {
 output_dir=${GKSDUD_OUTPUT_DIR:-"$PWD/outputs"}
 stage=$(mktemp -d /private/tmp/gksdud-build.XXXXXX)
 mkdir -p "$stage/$app.app/Contents/MacOS" "$stage/$app.app/Contents/Helpers" "$stage/$app.app/Contents/Resources" "$output_dir"
-swiftc -parse-as-library -D ICON_GENERATOR -module-cache-path "$stage/module-cache" DudIcon.swift -o "$stage/icon-generator"
+swiftc -parse-as-library -D ICON_GENERATOR -module-cache-path "$stage/module-cache" Sources/App/UI/DudIcon.swift -o "$stage/icon-generator"
 "$stage/icon-generator" "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$stage/$app.app/Contents/Resources/AppIcon.icns"
-sources=(main.swift DudIcon.swift KeyboardManagement.swift KeyboardSettings.swift SettingsWindow.swift InputSources.swift AppInputSources.swift UpdateChecking.swift UpdateInstaller.swift SpecialCharacters.swift Labs.swift CLI.swift CLIServer.swift UniversalControl.swift Remote.swift Sync.swift PermissionGuide.swift KeyboardTests.swift FeatureTests.swift CLITests.swift SelfTest.swift)
-cli_sources=(CLI.swift CLITool.swift)
-compile() { swiftc -swift-version 5 -O -module-cache-path "$stage/module-cache" -import-objc-header Bridge.h "${sources[@]}" -framework AppKit -framework IOKit -framework ServiceManagement "$@"; }
+# The app is Sources/App and the command definitions it shares with the command-line tool in Sources/CLI.
+sources=($(find Sources/App -name '*.swift' | sort) Sources/CLI/CLI.swift)
+cli_sources=(Sources/CLI/*.swift)
+# The self-tests, only in the test app.
+test_sources=($(find tests/self-test -name '*.swift' | sort))
+compile() { swiftc -swift-version 5 -O -module-cache-path "$stage/module-cache" -import-objc-header Sources/App/Bridge.h "$@" -framework AppKit -framework IOKit -framework ServiceManagement; }
 for arch in arm64 x86_64; do
-  compile -target "$arch-apple-macos13.0" -o "$stage/gksdud-$arch"
+  compile "${sources[@]}" -target "$arch-apple-macos13.0" -o "$stage/gksdud-$arch"
   swiftc -swift-version 5 -O -parse-as-library -module-cache-path "$stage/module-cache" "${cli_sources[@]}" -target "$arch-apple-macos13.0" -o "$stage/cli-$arch"
 done
 lipo -create "$stage/gksdud-arm64" "$stage/gksdud-x86_64" -output "$stage/$app.app/Contents/MacOS/gksdud"
@@ -100,7 +103,9 @@ codesign --verify --deep --strict "$stage/$app.app"
 # The release app has no test code; the same bundle with the test modes compiled in (-D TESTS) runs them.
 test_app="$stage/test/$app.app"
 ditto "$stage/$app.app" "$test_app"
-compile -D TESTS -target "$(uname -m)-apple-macos13.0" -o "$test_app/Contents/MacOS/gksdud"
+# Without the release binary, a failed test compile leaves no app that CI's crash diagnosis would launch.
+rm "$test_app/Contents/MacOS/gksdud"
+compile "${sources[@]}" "${test_sources[@]}" -D TESTS -target "$(uname -m)-apple-macos13.0" -o "$test_app/Contents/MacOS/gksdud"
 sign "$test_app" "$identifier"
 "$test_app/Contents/MacOS/gksdud" --self-test
 # The command-line tool answers help without the app, and refuses wrong arguments before asking it.
@@ -148,7 +153,7 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$stage
 ditto -c -k --keepParent --norsrc "$stage/$app.app" "$output_dir/$app-$version.zip"
 [[ -z ${copy:-} ]] || ditto -c -k --keepParent --norsrc "$copy" "$output_dir/$app-$version-macos-universal.zip"
 # The disk image to drag the app to Applications, with the window DiskImage.swift lays out on its volume.
-swiftc -module-cache-path "$stage/module-cache" DiskImage.swift -o "$stage/disk-image"
+swiftc -module-cache-path "$stage/module-cache" Sources/DiskImage/DiskImage.swift -o "$stage/disk-image"
 mkdir "$stage/dmg"
 ditto "$stage/$app.app" "$stage/dmg/$app.app"
 ln -s /Applications "$stage/dmg/Applications"
